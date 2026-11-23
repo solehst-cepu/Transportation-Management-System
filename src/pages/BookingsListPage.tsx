@@ -1033,7 +1033,27 @@ export function BookingsListPage({
                         </Button>
                       )}
 
-                    {['Dijadwalkan', 'Dipesan'].includes(selectedBooking.status) && (
+                    {selectedBooking.booking_kind === 'EXTERNAL' &&
+                      ['Disetujui', 'Penawaran Diterima', 'Vendor Dipilih'].includes(selectedBooking.status) && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            setTransitionDialog({
+                              open: true,
+                              booking: selectedBooking,
+                              targetStatus: 'Dipesan',
+                              notes: 'Order sewa bus / kendaraan eksternal telah dipesan ke vendor.',
+                              rejectionReason: '',
+                            })
+                          }
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Tandai Sudah Dipesan
+                        </Button>
+                      )}
+
+                    {['Dijadwalkan', 'Dipesan', 'Vendor Dipilih'].includes(selectedBooking.status) && (
                       <Button
                         size="sm"
                         variant="outline"
@@ -1051,7 +1071,9 @@ export function BookingsListPage({
                       </Button>
                     )}
 
-                    {['Dijadwalkan', 'Dipesan', 'Dalam Perjalanan'].includes(selectedBooking.status) && (
+                    {['Disetujui', 'Vendor Dipilih', 'Dijadwalkan', 'Dipesan', 'Dalam Perjalanan'].includes(
+                      selectedBooking.status
+                    ) && (
                       <Button
                         size="sm"
                         variant="outline"

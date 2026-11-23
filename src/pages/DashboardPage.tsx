@@ -35,10 +35,12 @@ import { Button } from '../components/ui/button.tsx';
 import { Booking, BookingStatus, Vehicle, VehicleHistory } from '../../shared/types.ts';
 
 interface ExternalCostAnalysisData {
-  scope: 'all_executed' | 'completed_only';
+  scope: 'all_executed' | 'completed_only' | 'all_active';
   executedOrderCount: number;
+  executedCountAll?: number;
   completedOrderCount: number;
   inProgressOrderCount: number;
+  activeNonCancelledCount?: number;
   pendingExternalCount: number;
   totalUnitsRented: number;
   totalRentalCost: number;
@@ -160,7 +162,9 @@ export function DashboardPage() {
   const [data, setData] = useState<AdminDashboardData | UserDashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshingScope, setRefreshingScope] = useState(false);
-  const [extScope, setExtScope] = useState<'all_executed' | 'completed_only'>('all_executed');
+  const [extScope, setExtScope] = useState<'all_executed' | 'completed_only' | 'all_active'>(
+    'all_executed'
+  );
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
@@ -483,11 +487,11 @@ export function DashboardPage() {
                   </h3>
                 </div>
                 <p className="text-xs text-slate-500 mt-1">
-                  Evaluasi realisasi biaya sewa unit dan operasional (tol, parkir, portal, makan siang) berdasarkan order yang dipesan, sedang berjalan, atau selesai.
+                  Evaluasi realisasi biaya sewa unit dan operasional (tol, parkir, portal, makan siang) berdasarkan order bus/eksternal yang telah disetujui, dipesan, berjalan, atau selesai.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
+                <div className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
                   <button
                     type="button"
                     onClick={() => setExtScope('all_executed')}
@@ -498,7 +502,7 @@ export function DashboardPage() {
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    Semua Dilaksanakan ({ext.completedOrderCount + ext.inProgressOrderCount})
+                    Dilaksanakan ({ext.executedCountAll ?? ext.completedOrderCount + ext.inProgressOrderCount})
                   </button>
                   <button
                     type="button"
@@ -511,6 +515,18 @@ export function DashboardPage() {
                     }`}
                   >
                     Hanya Selesai ({ext.completedOrderCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExtScope('all_active')}
+                    disabled={refreshingScope}
+                    className={`rounded-md px-3 py-1.5 font-medium transition-colors ${
+                      extScope === 'all_active'
+                        ? 'bg-white text-[#1755CE] shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Semua Aktif ({ext.activeNonCancelledCount ?? ext.completedOrderCount + ext.inProgressOrderCount + ext.pendingExternalCount})
                   </button>
                 </div>
                 <Button variant="outline" size="sm" asChild>
@@ -728,15 +744,26 @@ export function DashboardPage() {
                 </Button>
               </div>
               {ext.recentExecutedExternal.length === 0 ? (
-                <div className="p-6 text-center text-sm text-slate-500">
-                  Belum ada order sewa bus/eksternal yang berstatus{' '}
-                  {extScope === 'completed_only'
-                    ? 'Selesai.'
-                    : 'Dipesan, Dalam Perjalanan, atau Selesai.'}
-                  {ext.pendingExternalCount > 0 && (
-                    <span className="block text-xs text-slate-400 mt-1">
-                      Saat ini terdapat {ext.pendingExternalCount} pengajuan eksternal yang masih dalam tahap review atau penawaran vendor.
-                    </span>
+                <div className="p-6 text-center text-sm text-slate-500 space-y-2">
+                  <div>
+                    Belum ada order sewa bus/eksternal yang berstatus{' '}
+                    {extScope === 'completed_only'
+                      ? 'Selesai.'
+                      : extScope === 'all_active'
+                        ? 'aktif (selain Draft/Ditolak/Dibatalkan).'
+                        : 'Disetujui, Vendor Dipilih, Dipesan, Dalam Perjalanan, atau Selesai.'}
+                  </div>
+                  {ext.pendingExternalCount > 0 && extScope !== 'all_active' && (
+                    <div className="text-xs text-slate-500">
+                      Terdapat {ext.pendingExternalCount} pengajuan eksternal dalam tahap penawaran/review.{' '}
+                      <button
+                        type="button"
+                        onClick={() => setExtScope('all_active')}
+                        className="font-semibold text-[#1755CE] underline hover:no-underline"
+                      >
+                        Tampilkan Semua Order Aktif
+                      </button>
+                    </div>
                   )}
                 </div>
               ) : (
