@@ -210,6 +210,78 @@ apiRouter.post('/uploads', requireAuth, async (req: AuthedRequest, res: Response
   }
 });
 
+const EXECUTED_EXTERNAL_STATUSES: BookingStatus[] = ['Dipesan', 'Dalam Perjalanan', 'Selesai'];
+
+function extractExternalBookingCostSummary(
+  db: Awaited<ReturnType<typeof dbStore.getSnapshot>>,
+  b: Booking
+) {
+  const att = b.external_budget_attachment;
+  const selectedQuote =
+    db.VENDOR_QUOTES.find((q) => q.quote_id === b.selected_quote_id) ||
+    db.VENDOR_QUOTES.find((q) => q.booking_id === b.booking_id && q.is_selected);
+  const vendorId = att?.vendor_id || b.selected_vendor_id || selectedQuote?.vendor_id || '';
+  const vendor = vendorId ? db.VENDORS.find((v) => v.vendor_id === vendorId) : undefined;
+  const dept = db.DEPARTMENTS.find((d) => d.department_id === b.department_id);
+
+  const unitCount = Math.max(
+    1,
+    Number(att?.unit_count || selectedQuote?.unit_count || b.external_unit_count || 1)
+  );
+
+  let rentalCost = 0;
+  let tollCost = 0;
+  let parkingCost = 0;
+  let portalCost = 0;
+  let lunchCost = 0;
+  let extraCost = 0;
+  let realizedCost = 0;
+
+  if (att) {
+    rentalCost = Number(att.total_rental_cost ?? Number(att.rental_price_per_unit || 0) * unitCount);
+    tollCost = Number(att.total_toll_cost ?? Number(att.toll_cost_per_unit || 0) * unitCount);
+    parkingCost = Number(att.total_parking_cost ?? Number(att.parking_cost_per_unit || 0) * unitCount);
+    portalCost = Number(att.total_portal_cost ?? Number(att.portal_cost_per_unit || 0) * unitCount);
+    lunchCost = Number(att.total_lunch_cost ?? Number(att.lunch_cost_per_unit || 0) * unitCount);
+    extraCost = tollCost + parkingCost + portalCost + lunchCost;
+    realizedCost = Number(att.grand_total_cost || rentalCost + extraCost);
+  } else if (selectedQuote) {
+    rentalCost = Number(
+      selectedQuote.rental_price || Number(selectedQuote.unit_rental_price || 0) * unitCount
+    );
+    tollCost = Number(selectedQuote.toll_cost_per_unit || 0) * unitCount;
+    parkingCost = Number(selectedQuote.parking_cost_per_unit || 0) * unitCount;
+    portalCost = Number(selectedQuote.portal_cost_per_unit || 0) * unitCount;
+    lunchCost = Number(selectedQuote.lunch_cost_per_unit || 0) * unitCount;
+    const itemizedExtra = tollCost + parkingCost + portalCost + lunchCost;
+    extraCost = itemizedExtra > 0 ? itemizedExtra : Number(selectedQuote.extra_cost || 0);
+    realizedCost = Number(selectedQuote.total_cost || rentalCost + extraCost);
+  }
+
+  return {
+    booking_id: b.booking_id,
+    booking_number: b.booking_number,
+    activity_name: b.activity_name,
+    department_id: b.department_id,
+    department_code: dept?.department_code || '-',
+    department_name: dept?.department_name || '-',
+    departure_at: b.departure_at,
+    status: b.status,
+    vendor_name: att?.vendor_name || vendor?.company_name || '-',
+    vehicle_choice: att?.vehicle_choice || selectedQuote?.vehicle_type || b.external_vehicle_type || '-',
+    unit_count: unitCount,
+    rental_cost: rentalCost,
+    toll_cost: tollCost,
+    parking_cost: parkingCost,
+    portal_cost: portalCost,
+    lunch_cost: lunchCost,
+    extra_cost: extraCost,
+    estimated_budget: Number(b.estimated_budget || 0),
+    realized_cost: realizedCost,
+    has_budget_attachment: Boolean(att),
+  };
+}
+
 // Dashboard summary (strictly role-scoped)
 apiRouter.get('/dashboard/summary', requireAuth, async (req: AuthedRequest, res: Response) => {
   const user = req.sessionUser!;
@@ -320,6 +392,120 @@ apiRouter.get('/dashboard/summary', requireAuth, async (req: AuthedRequest, res:
     return diffDays > 14;
   });
 
+  // External Bus & Vehicle Rental Cost Analysis (Executed orders)
+  const extScope =
+    req.query.ext_scope === 'completed_only' ? 'completed_only' : 'all_executed';
+  const allExternalBookings = db.BOOKINGS.filter((b) => b.booking_kind === 'EXTERNAL');
+  const allExecutedExternal = allExternalBookings
+    .filter((b) => EXECUTED_EXTERNAL_STATUSES.includes(b.status))
+    .map((b) => extractExternalBookingCostSummary(db, b));
+
+  const scopedExecutedExternal =
+    extScope === 'completed_only'
+      ? allExecutedExternal.filter((r) => r.status === 'Selesai')
+      : allExecutedExternal;
+
+  const completedOnlyRows = allExecutedExternal.filter((r) => r.status === 'Selesai');
+  const inProgressOnlyRows = allExecutedExternal.filter((r) =>
+    ['Dipesan', 'Dalam Perjalanan'].includes(r.status)
+  );
+  const pendingExternalCount = allExternalBookings.filter(
+    (b) => !EXECUTED_EXTERNAL_STATUSES.includes(b.status) && !['Ditolak', 'Dibatalkan', 'Draft'].includes(b.status)
+  ).length;
+
+  const extTotalUnitsRented = scopedExecutedExternal.reduce((s, r) => s + r.unit_count, 0);
+  const extTotalRentalCost = scopedExecutedExternal.reduce((s, r) => s + r.rental_cost, 0);
+  const extTotalTollCost = scopedExecutedExternal.reduce((s, r) => s + r.toll_cost, 0);
+  const extTotalParkingCost = scopedExecutedExternal.reduce((s, r) => s + r.parking_cost, 0);
+  const extTotalPortalCost = scopedExecutedExternal.reduce((s, r) => s + r.portal_cost, 0);
+  const extTotalLunchCost = scopedExecutedExternal.reduce((s, r) => s + r.lunch_cost, 0);
+  const extTotalExtraCost = scopedExecutedExternal.reduce((s, r) => s + r.extra_cost, 0);
+  const extTotalRealizedCost = scopedExecutedExternal.reduce((s, r) => s + r.realized_cost, 0);
+  const extTotalEstimatedBudget = scopedExecutedExternal.reduce((s, r) => s + r.estimated_budget, 0);
+  const extBudgetVariance = extTotalRealizedCost - extTotalEstimatedBudget;
+
+  const monthlyExternalMap = new Map<
+    string,
+    { month: string; rental: number; operational: number; total: number; orders: number; units: number }
+  >();
+  for (const ym of monthlyCostsMap.keys()) {
+    monthlyExternalMap.set(ym, {
+      month: ym,
+      rental: 0,
+      operational: 0,
+      total: 0,
+      orders: 0,
+      units: 0,
+    });
+  }
+  for (const row of scopedExecutedExternal) {
+    const ym = (row.departure_at || '').slice(0, 7);
+    const bucket = monthlyExternalMap.get(ym);
+    if (bucket) {
+      bucket.rental += row.rental_cost;
+      bucket.operational += row.extra_cost;
+      bucket.total += row.realized_cost;
+      bucket.orders += 1;
+      bucket.units += row.unit_count;
+    }
+  }
+
+  const extByDepartment = db.DEPARTMENTS.map((dept) => {
+    const rows = scopedExecutedExternal.filter((r) => r.department_id === dept.department_id);
+    return {
+      department_id: dept.department_id,
+      department_code: dept.department_code,
+      department_name: dept.department_name,
+      order_count: rows.length,
+      unit_count: rows.reduce((s, r) => s + r.unit_count, 0),
+      rental_cost: rows.reduce((s, r) => s + r.rental_cost, 0),
+      extra_cost: rows.reduce((s, r) => s + r.extra_cost, 0),
+      estimated_budget: rows.reduce((s, r) => s + r.estimated_budget, 0),
+      total_cost: rows.reduce((s, r) => s + r.realized_cost, 0),
+    };
+  })
+    .filter((d) => d.order_count > 0 || d.total_cost > 0)
+    .sort((a, b) => b.total_cost - a.total_cost);
+
+  const extVendorMap = new Map<
+    string,
+    { vendor_name: string; order_count: number; unit_count: number; total_cost: number }
+  >();
+  for (const row of scopedExecutedExternal) {
+    const key = row.vendor_name && row.vendor_name !== '-' ? row.vendor_name : 'Belum Ditentukan';
+    const existing = extVendorMap.get(key) || {
+      vendor_name: key,
+      order_count: 0,
+      unit_count: 0,
+      total_cost: 0,
+    };
+    existing.order_count += 1;
+    existing.unit_count += row.unit_count;
+    existing.total_cost += row.realized_cost;
+    extVendorMap.set(key, existing);
+  }
+
+  const extComponentsRaw = [
+    { name: 'Sewa Unit', amount: extTotalRentalCost },
+    { name: 'Tol', amount: extTotalTollCost },
+    { name: 'Parkir', amount: extTotalParkingCost },
+    { name: 'Portal', amount: extTotalPortalCost },
+    { name: 'Makan Siang', amount: extTotalLunchCost },
+  ];
+  const extComponentBase = Math.max(
+    1,
+    extComponentsRaw.reduce((s, c) => s + c.amount, 0)
+  );
+  const byCostComponent = extComponentsRaw.map((c) => ({
+    name: c.name,
+    amount: c.amount,
+    percentage: Math.round((c.amount / extComponentBase) * 100),
+  }));
+
+  const recentExecutedExternal = [...scopedExecutedExternal]
+    .sort((a, b) => (b.departure_at || '').localeCompare(a.departure_at || ''))
+    .slice(0, 8);
+
   res.json({
     role: 'ADMIN',
     bookingStats: {
@@ -355,6 +541,35 @@ apiRouter.get('/dashboard/summary', requireAuth, async (req: AuthedRequest, res:
       ).length,
       expiringDocsCount: expiringDocs.length,
       currentMonthCost,
+    },
+    externalCostAnalysis: {
+      scope: extScope,
+      executedOrderCount: scopedExecutedExternal.length,
+      completedOrderCount: completedOnlyRows.length,
+      inProgressOrderCount: inProgressOnlyRows.length,
+      pendingExternalCount,
+      totalUnitsRented: extTotalUnitsRented,
+      totalRentalCost: extTotalRentalCost,
+      totalTollCost: extTotalTollCost,
+      totalParkingCost: extTotalParkingCost,
+      totalPortalCost: extTotalPortalCost,
+      totalLunchCost: extTotalLunchCost,
+      totalExtraCost: extTotalExtraCost,
+      totalRealizedCost: extTotalRealizedCost,
+      completedRealizedCost: completedOnlyRows.reduce((s, r) => s + r.realized_cost, 0),
+      totalEstimatedBudget: extTotalEstimatedBudget,
+      budgetVariance: extBudgetVariance,
+      avgCostPerOrder:
+        scopedExecutedExternal.length > 0
+          ? Math.round(extTotalRealizedCost / scopedExecutedExternal.length)
+          : 0,
+      avgCostPerUnit:
+        extTotalUnitsRented > 0 ? Math.round(extTotalRealizedCost / extTotalUnitsRented) : 0,
+      monthlyExternalCosts: Array.from(monthlyExternalMap.values()),
+      byDepartment: extByDepartment,
+      byCostComponent,
+      byVendor: Array.from(extVendorMap.values()).sort((a, b) => b.total_cost - a.total_cost).slice(0, 5),
+      recentExecutedExternal,
     },
     charts: {
       monthlyCosts: Array.from(monthlyCostsMap.entries()).map(([month, total]) => ({
@@ -3212,10 +3427,18 @@ apiRouter.delete('/vehicle-history/:id', requireAuth, requireRole('ADMIN'), asyn
 // ========================
 // INTEGRATED REPORTS (ADMIN ONLY)
 // ========================
-apiRouter.get('/reports/integrated', requireAuth, requireRole('ADMIN'), async (_req: AuthedRequest, res: Response) => {
+apiRouter.get('/reports/integrated', requireAuth, requireRole('ADMIN'), async (req: AuthedRequest, res: Response) => {
   const db = await dbStore.getSnapshot();
+  const filterDeptId =
+    typeof req.query.department_id === 'string' && req.query.department_id !== 'ALL'
+      ? req.query.department_id.trim()
+      : '';
 
-  const byDepartment = db.DEPARTMENTS.map((dept) => {
+  const targetDepartments = filterDeptId
+    ? db.DEPARTMENTS.filter((d) => d.department_id === filterDeptId)
+    : db.DEPARTMENTS;
+
+  const byDepartment = targetDepartments.map((dept) => {
     const deptBookings = db.BOOKINGS.filter((b) => b.department_id === dept.department_id);
     return {
       department_id: dept.department_id,
@@ -3227,7 +3450,9 @@ apiRouter.get('/reports/integrated', requireAuth, requireRole('ADMIN'), async (_
     };
   });
 
-  const vehicleUtilization = db.VEHICLES.map((v) => {
+  const vehicleUtilization = db.VEHICLES.filter((v) =>
+    filterDeptId ? v.managing_department_id === filterDeptId : true
+  ).map((v) => {
     const bookings = db.BOOKINGS.filter(
       (b) =>
         b.allocated_vehicle_ids.includes(v.vehicle_id) &&
@@ -3248,20 +3473,32 @@ apiRouter.get('/reports/integrated', requireAuth, requireRole('ADMIN'), async (_
     };
   });
 
-  const externalRentalSummary = db.BOOKINGS.filter((b) => b.booking_kind === 'EXTERNAL').map((b) => {
-    const selectedQuote = db.VENDOR_QUOTES.find((q) => q.quote_id === b.selected_quote_id);
-    const vendor = db.VENDORS.find((v) => v.vendor_id === b.selected_vendor_id);
-    const dept = db.DEPARTMENTS.find((d) => d.department_id === b.department_id);
+  const externalBookings = db.BOOKINGS.filter(
+    (b) => b.booking_kind === 'EXTERNAL' && (!filterDeptId || b.department_id === filterDeptId)
+  );
+
+  const externalRentalSummary = externalBookings.map((b) =>
+    extractExternalBookingCostSummary(db, b)
+  );
+
+  const externalCostByDepartment = targetDepartments.map((dept) => {
+    const activeRows = externalRentalSummary.filter(
+      (r) => r.department_id === dept.department_id && !['Ditolak', 'Dibatalkan'].includes(r.status)
+    );
     return {
-      booking_id: b.booking_id,
-      booking_number: b.booking_number,
-      activity_name: b.activity_name,
-      department_name: dept?.department_name || '',
-      departure_at: b.departure_at,
-      status: b.status,
-      vendor_name: vendor?.company_name || '-',
-      estimated_budget: b.estimated_budget,
-      realized_cost: selectedQuote?.total_cost || 0,
+      department_id: dept.department_id,
+      department_code: dept.department_code,
+      department_name: dept.department_name,
+      order_count: activeRows.length,
+      total_units_rented: activeRows.reduce((s, r) => s + r.unit_count, 0),
+      total_rental_cost: activeRows.reduce((s, r) => s + r.rental_cost, 0),
+      total_toll_cost: activeRows.reduce((s, r) => s + r.toll_cost, 0),
+      total_parking_cost: activeRows.reduce((s, r) => s + r.parking_cost, 0),
+      total_portal_cost: activeRows.reduce((s, r) => s + r.portal_cost, 0),
+      total_lunch_cost: activeRows.reduce((s, r) => s + r.lunch_cost, 0),
+      total_extra_cost: activeRows.reduce((s, r) => s + r.extra_cost, 0),
+      total_estimated_budget: activeRows.reduce((s, r) => s + r.estimated_budget, 0),
+      total_realized_cost: activeRows.reduce((s, r) => s + r.realized_cost, 0),
     };
   });
 
@@ -3271,11 +3508,19 @@ apiRouter.get('/reports/integrated', requireAuth, requireRole('ADMIN'), async (_
   }
 
   res.json({
+    departments: db.DEPARTMENTS.map((d) => ({
+      department_id: d.department_id,
+      department_code: d.department_code,
+      department_name: d.department_name,
+    })),
     byDepartment,
     vehicleUtilization,
     externalRentalSummary,
+    externalCostByDepartment,
     costByCategory: Array.from(costByCategory.entries()).map(([category, total]) => ({ category, total })),
     totalOperationalCost: db.EXPENSES.reduce((s, e) => s + Number(e.amount || 0), 0),
+    totalExternalRentalCost: externalCostByDepartment.reduce((s, d) => s + d.total_realized_cost, 0),
+    totalExternalEstimatedCost: externalCostByDepartment.reduce((s, d) => s + d.total_estimated_budget, 0),
   });
 });
 

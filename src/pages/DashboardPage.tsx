@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowRight,
+  Banknote,
   Bus,
   Car,
   CheckCircle2,
@@ -10,6 +11,8 @@ import {
   Clock,
   FileText,
   ShieldAlert,
+  TrendingDown,
+  TrendingUp,
   Truck,
   Wrench,
 } from 'lucide-react';
@@ -17,6 +20,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Legend,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -28,7 +32,79 @@ import { formatDateTimeWib, formatIdr } from '../lib/utils.ts';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card.tsx';
 import { StatusLabel } from '../components/ui/status-label.tsx';
 import { Button } from '../components/ui/button.tsx';
-import { Booking, Vehicle, VehicleHistory } from '../../shared/types.ts';
+import { Booking, BookingStatus, Vehicle, VehicleHistory } from '../../shared/types.ts';
+
+interface ExternalCostAnalysisData {
+  scope: 'all_executed' | 'completed_only';
+  executedOrderCount: number;
+  completedOrderCount: number;
+  inProgressOrderCount: number;
+  pendingExternalCount: number;
+  totalUnitsRented: number;
+  totalRentalCost: number;
+  totalTollCost: number;
+  totalParkingCost: number;
+  totalPortalCost: number;
+  totalLunchCost: number;
+  totalExtraCost: number;
+  totalRealizedCost: number;
+  completedRealizedCost: number;
+  totalEstimatedBudget: number;
+  budgetVariance: number;
+  avgCostPerOrder: number;
+  avgCostPerUnit: number;
+  monthlyExternalCosts: {
+    month: string;
+    rental: number;
+    operational: number;
+    total: number;
+    orders: number;
+    units: number;
+  }[];
+  byDepartment: {
+    department_id: string;
+    department_code: string;
+    department_name: string;
+    order_count: number;
+    unit_count: number;
+    rental_cost: number;
+    extra_cost: number;
+    estimated_budget: number;
+    total_cost: number;
+  }[];
+  byCostComponent: {
+    name: string;
+    amount: number;
+    percentage: number;
+  }[];
+  byVendor: {
+    vendor_name: string;
+    order_count: number;
+    unit_count: number;
+    total_cost: number;
+  }[];
+  recentExecutedExternal: {
+    booking_id: string;
+    booking_number: string;
+    activity_name: string;
+    department_code: string;
+    department_name: string;
+    departure_at: string;
+    status: BookingStatus;
+    vendor_name: string;
+    vehicle_choice: string;
+    unit_count: number;
+    rental_cost: number;
+    toll_cost: number;
+    parking_cost: number;
+    portal_cost: number;
+    lunch_cost: number;
+    extra_cost: number;
+    estimated_budget: number;
+    realized_cost: number;
+    has_budget_attachment: boolean;
+  }[];
+}
 
 interface AdminDashboardData {
   role: 'ADMIN';
@@ -54,6 +130,7 @@ interface AdminDashboardData {
     expiringDocsCount: number;
     currentMonthCost: number;
   };
+  externalCostAnalysis?: ExternalCostAnalysisData;
   charts: {
     monthlyCosts: { month: string; total: number }[];
     vehicleUsage: { name: string; vehicle_name: string; trips: number; cost: number }[];
@@ -82,14 +159,36 @@ export function DashboardPage() {
   const { user } = useAuth();
   const [data, setData] = useState<AdminDashboardData | UserDashboardData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshingScope, setRefreshingScope] = useState(false);
+  const [extScope, setExtScope] = useState<'all_executed' | 'completed_only'>('all_executed');
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
-    apiRequest<AdminDashboardData | UserDashboardData>('/api/dashboard/summary')
-      .then(setData)
-      .catch((err) => setErrorMsg(err instanceof Error ? err.message : 'Gagal memuat ringkasan dashboard.'))
-      .finally(() => setLoading(false));
-  }, []);
+    let active = true;
+    if (data) {
+      setRefreshingScope(true);
+    }
+    apiRequest<AdminDashboardData | UserDashboardData>(
+      `/api/dashboard/summary?ext_scope=${encodeURIComponent(extScope)}`
+    )
+      .then((res) => {
+        if (active) setData(res);
+      })
+      .catch((err) => {
+        if (active) {
+          setErrorMsg(err instanceof Error ? err.message : 'Gagal memuat ringkasan dashboard.');
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setLoading(false);
+          setRefreshingScope(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [extScope]);
 
   if (loading) {
     return (
@@ -360,6 +459,348 @@ export function DashboardPage() {
           </CardContent>
         </Card>
       </div>
+
+      {/* External Bus & Vehicle Rental Cost Analysis (Executed) */}
+      {data.externalCostAnalysis && (() => {
+        const ext = data.externalCostAnalysis;
+        const isSaving = ext.budgetVariance < 0;
+        const isOver = ext.budgetVariance > 0;
+        const variancePct =
+          ext.totalEstimatedBudget > 0
+            ? Math.round((Math.abs(ext.budgetVariance) / ext.totalEstimatedBudget) * 100)
+            : 0;
+
+        return (
+          <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-slate-100 pb-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <div className="h-8 w-8 rounded-lg bg-blue-50 text-[#1755CE] flex items-center justify-center">
+                    <Bus className="h-4 w-4" />
+                  </div>
+                  <h3 className="font-display text-lg font-bold text-slate-900">
+                    Analisis Biaya Sewa Bus &amp; Kendaraan Eksternal (Dilaksanakan)
+                  </h3>
+                </div>
+                <p className="text-xs text-slate-500 mt-1">
+                  Evaluasi realisasi biaya sewa unit dan operasional (tol, parkir, portal, makan siang) berdasarkan order yang dipesan, sedang berjalan, atau selesai.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setExtScope('all_executed')}
+                    disabled={refreshingScope}
+                    className={`rounded-md px-3 py-1.5 font-medium transition-colors ${
+                      extScope === 'all_executed'
+                        ? 'bg-white text-[#1755CE] shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Semua Dilaksanakan ({ext.completedOrderCount + ext.inProgressOrderCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExtScope('completed_only')}
+                    disabled={refreshingScope}
+                    className={`rounded-md px-3 py-1.5 font-medium transition-colors ${
+                      extScope === 'completed_only'
+                        ? 'bg-white text-[#1755CE] shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Hanya Selesai ({ext.completedOrderCount})
+                  </button>
+                </div>
+                <Button variant="outline" size="sm" asChild>
+                  <Link to="/reports">
+                    Laporan Terintegrasi <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                </Button>
+              </div>
+            </div>
+
+            {/* External Cost KPI Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                  <span>Total Realisasi Sewa Eksternal</span>
+                  <Banknote className="h-4 w-4 text-[#1755CE]" />
+                </div>
+                <div className="mt-2 text-xl font-bold text-slate-900 tabular-nums">
+                  {formatIdr(ext.totalRealizedCost)}
+                </div>
+                <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                  Sewa {formatIdr(ext.totalRentalCost)} · Ops {formatIdr(ext.totalExtraCost)}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                  <span>Order &amp; Unit Armada Terlaksana</span>
+                  <Bus className="h-4 w-4 text-emerald-600" />
+                </div>
+                <div className="mt-2 text-xl font-bold text-slate-900 tabular-nums">
+                  {ext.executedOrderCount} Order · {ext.totalUnitsRented} Unit
+                </div>
+                <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                  {ext.completedOrderCount} Selesai · {ext.inProgressOrderCount} Dipesan/Berjalan
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                  <span>Rata-rata Biaya per Unit Armada</span>
+                  <FileText className="h-4 w-4 text-slate-600" />
+                </div>
+                <div className="mt-2 text-xl font-bold text-slate-900 tabular-nums">
+                  {formatIdr(ext.avgCostPerUnit)}
+                </div>
+                <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                  Rata-rata / order: {formatIdr(ext.avgCostPerOrder)}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                  <span>Selisih vs Estimasi Anggaran</span>
+                  {isOver ? (
+                    <TrendingUp className="h-4 w-4 text-amber-600" />
+                  ) : (
+                    <TrendingDown className="h-4 w-4 text-emerald-600" />
+                  )}
+                </div>
+                <div
+                  className={`mt-2 text-xl font-bold tabular-nums ${
+                    isOver ? 'text-amber-700' : isSaving ? 'text-emerald-700' : 'text-slate-900'
+                  }`}
+                >
+                  {isOver ? '+' : isSaving ? '-' : ''}
+                  {formatIdr(Math.abs(ext.budgetVariance))}
+                </div>
+                <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                  {ext.totalEstimatedBudget > 0
+                    ? `${isOver ? 'Melebihi' : isSaving ? 'Hemat' : 'Sesuai'} ${variancePct}% dari estimasi ${formatIdr(ext.totalEstimatedBudget)}`
+                    : 'Belum ada estimasi anggaran pembanding'}
+                </div>
+              </div>
+            </div>
+
+            {/* External Cost Charts Row */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="rounded-xl border border-slate-200 p-4">
+                <div className="mb-3">
+                  <div className="text-sm font-semibold text-slate-900">
+                    Tren Realisasi Biaya Sewa Eksternal (6 Bulan)
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    Perbandingan komponen biaya sewa unit vs operasional perjalanan per bulan keberangkatan
+                  </div>
+                </div>
+                <div className="h-60">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={ext.monthlyExternalCosts}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                      <XAxis dataKey="month" tick={{ fontSize: 11 }} />
+                      <YAxis
+                        tick={{ fontSize: 11 }}
+                        tickFormatter={(v) => `${Math.round(Number(v || 0) / 1000000)}jt`}
+                      />
+                      <Tooltip formatter={(val) => formatIdr(Number(val || 0))} />
+                      <Legend wrapperStyle={{ fontSize: 12 }} />
+                      <Bar dataKey="rental" stackId="ext" name="Biaya Sewa Unit" fill="#1755CE" />
+                      <Bar
+                        dataKey="operational"
+                        stackId="ext"
+                        name="Tol, Parkir, Portal & Makan"
+                        fill="#0F766E"
+                        radius={[4, 4, 0, 0]}
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 p-4">
+                <div className="mb-3">
+                  <div className="text-sm font-semibold text-slate-900">
+                    Realisasi Biaya Sewa Eksternal per Unit / Departemen
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    Akumulasi pengeluaran sewa bus &amp; kendaraan eksternal per unit sekolah
+                  </div>
+                </div>
+                {ext.byDepartment.length === 0 ? (
+                  <div className="h-60 flex items-center justify-center text-xs text-slate-400 text-center px-4">
+                    Belum ada data realisasi biaya per unit pada cakupan status yang dipilih.
+                  </div>
+                ) : (
+                  <div className="h-60">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={ext.byDepartment}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                        <XAxis dataKey="department_code" tick={{ fontSize: 11 }} />
+                        <YAxis
+                          tick={{ fontSize: 11 }}
+                          tickFormatter={(v) => `${Math.round(Number(v || 0) / 1000000)}jt`}
+                        />
+                        <Tooltip formatter={(val) => formatIdr(Number(val || 0))} />
+                        <Legend wrapperStyle={{ fontSize: 12 }} />
+                        <Bar dataKey="rental_cost" stackId="dept" name="Biaya Sewa" fill="#1755CE" />
+                        <Bar
+                          dataKey="extra_cost"
+                          stackId="dept"
+                          name="Biaya Operasional"
+                          fill="#F59E0B"
+                          radius={[4, 4, 0, 0]}
+                        />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Cost Component & Vendor Breakdown */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div className="lg:col-span-7 rounded-xl border border-slate-200 p-4">
+                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-3">
+                  Komposisi Komponen Biaya Sewa &amp; Operasional
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                  {ext.byCostComponent.map((comp) => (
+                    <div key={comp.name} className="rounded-lg border border-slate-100 bg-slate-50 p-2.5">
+                      <div className="flex items-center justify-between text-[11px] text-slate-500">
+                        <span className="truncate">{comp.name}</span>
+                        <span className="font-semibold text-slate-700 tabular-nums">{comp.percentage}%</span>
+                      </div>
+                      <div className="mt-1 text-xs font-bold text-slate-900 tabular-nums">
+                        {formatIdr(comp.amount)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="lg:col-span-5 rounded-xl border border-slate-200 p-4">
+                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-3">
+                  Ringkasan Realisasi per Vendor Terlaksana
+                </div>
+                {ext.byVendor.length === 0 ? (
+                  <div className="text-xs text-slate-400">Belum ada vendor dengan realisasi order terlaksana.</div>
+                ) : (
+                  <div className="space-y-2">
+                    {ext.byVendor.map((v) => (
+                      <div
+                        key={v.vendor_name}
+                        className="flex items-center justify-between text-xs border-b border-slate-100 pb-1.5 last:border-b-0 last:pb-0"
+                      >
+                        <div className="min-w-0 pr-2">
+                          <div className="font-medium text-slate-900 truncate">{v.vendor_name}</div>
+                          <div className="text-[11px] text-slate-500 tabular-nums">
+                            {v.order_count} order · {v.unit_count} unit
+                          </div>
+                        </div>
+                        <div className="font-semibold text-slate-900 tabular-nums shrink-0">
+                          {formatIdr(v.total_cost)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Recent Executed External Rentals Table */}
+            <div className="rounded-xl border border-slate-200 overflow-hidden">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-50 px-4 py-3 border-b border-slate-200">
+                <div>
+                  <div className="text-sm font-semibold text-slate-900">
+                    Daftar Order Sewa Bus &amp; Kendaraan Eksternal Terlaksana
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    Menampilkan maksimal 8 order terbaru sesuai filter status pelaksanaan
+                  </div>
+                </div>
+                <Button variant="outline" size="sm" asChild className="bg-white">
+                  <Link to="/bookings/approval">Lihat di Approval Center</Link>
+                </Button>
+              </div>
+              {ext.recentExecutedExternal.length === 0 ? (
+                <div className="p-6 text-center text-sm text-slate-500">
+                  Belum ada order sewa bus/eksternal yang berstatus{' '}
+                  {extScope === 'completed_only'
+                    ? 'Selesai.'
+                    : 'Dipesan, Dalam Perjalanan, atau Selesai.'}
+                  {ext.pendingExternalCount > 0 && (
+                    <span className="block text-xs text-slate-400 mt-1">
+                      Saat ini terdapat {ext.pendingExternalCount} pengajuan eksternal yang masih dalam tahap review atau penawaran vendor.
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-slate-200 bg-white text-slate-500">
+                      <tr>
+                        <th className="px-4 py-2.5 font-medium">No. Order</th>
+                        <th className="px-4 py-2.5 font-medium">Kegiatan &amp; Unit</th>
+                        <th className="px-4 py-2.5 font-medium">Vendor &amp; Armada</th>
+                        <th className="px-4 py-2.5 font-medium text-right">Biaya Sewa</th>
+                        <th className="px-4 py-2.5 font-medium text-right">Tol/Parkir/Portal/Makan</th>
+                        <th className="px-4 py-2.5 font-medium text-right">Realisasi (vs Estimasi)</th>
+                        <th className="px-4 py-2.5 font-medium">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {ext.recentExecutedExternal.map((row) => (
+                        <tr key={row.booking_id} className="hover:bg-slate-50">
+                          <td className="px-4 py-3 font-mono font-medium text-slate-800 tabular-nums whitespace-nowrap">
+                            <div>{row.booking_number}</div>
+                            <div className="text-[11px] font-sans text-slate-400">
+                              {formatDateTimeWib(row.departure_at)}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="font-medium text-slate-900">{row.activity_name}</div>
+                            <div className="text-[11px] text-slate-500">
+                              {row.department_code} — {row.department_name}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="font-medium text-slate-800">{row.vendor_name}</div>
+                            <div className="text-[11px] text-slate-500">
+                              {row.unit_count} unit · {row.vehicle_choice}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 text-right font-medium text-slate-800 tabular-nums whitespace-nowrap">
+                            {formatIdr(row.rental_cost)}
+                          </td>
+                          <td className="px-4 py-3 text-right text-slate-600 tabular-nums whitespace-nowrap">
+                            {formatIdr(row.extra_cost)}
+                          </td>
+                          <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap">
+                            <div className="font-bold text-slate-900">{formatIdr(row.realized_cost)}</div>
+                            {row.estimated_budget > 0 && (
+                              <div className="text-[11px] text-slate-400">
+                                Est: {formatIdr(row.estimated_budget)}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            <StatusLabel status={row.status} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Recent Bookings & Fleet Activity */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

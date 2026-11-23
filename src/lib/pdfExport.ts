@@ -334,3 +334,211 @@ export function exportExpensesPdf(expenses: Expense[], vehicles: Vehicle[]) {
 
   doc.save(`LVBMS_Laporan_Biaya_${new Date().toISOString().slice(0, 10)}.pdf`);
 }
+
+export interface ExternalCostRecapDeptRow {
+  department_id: string;
+  department_code: string;
+  department_name: string;
+  order_count: number;
+  total_units_rented: number;
+  total_rental_cost: number;
+  total_toll_cost: number;
+  total_parking_cost: number;
+  total_portal_cost: number;
+  total_lunch_cost: number;
+  total_extra_cost: number;
+  total_estimated_budget: number;
+  total_realized_cost: number;
+}
+
+export interface ExternalCostRecapOrderRow {
+  booking_id: string;
+  booking_number: string;
+  activity_name: string;
+  department_code: string;
+  department_name: string;
+  departure_at: string;
+  status: string;
+  vendor_name: string;
+  vehicle_choice: string;
+  unit_count: number;
+  rental_cost: number;
+  toll_cost: number;
+  parking_cost: number;
+  portal_cost: number;
+  lunch_cost: number;
+  extra_cost: number;
+  estimated_budget: number;
+  realized_cost: number;
+}
+
+export function exportExternalCostRecapExcel(
+  deptRows: ExternalCostRecapDeptRow[],
+  orderRows: ExternalCostRecapOrderRow[],
+  unitLabel: string
+) {
+  const wb = XLSX.utils.book_new();
+
+  const summarySheetRows = deptRows.map((d) => ({
+    'Kode Unit': d.department_code,
+    'Unit / Departemen': d.department_name,
+    'Jumlah Order': d.order_count,
+    'Jumlah Bis / Unit': d.total_units_rented,
+    'Biaya Sewa (IDR)': d.total_rental_cost,
+    'Biaya Tol (IDR)': d.total_toll_cost,
+    'Biaya Parkir (IDR)': d.total_parking_cost,
+    'Biaya Portal (IDR)': d.total_portal_cost,
+    'Biaya Makan Siang (IDR)': d.total_lunch_cost,
+    'Total Estimasi Anggaran (IDR)': d.total_estimated_budget,
+    'Total Biaya Realisasi (IDR)': d.total_realized_cost,
+  }));
+  const wsSummary = XLSX.utils.json_to_sheet(summarySheetRows);
+  XLSX.utils.book_append_sheet(wb, wsSummary, 'Rekap per Unit');
+
+  const detailSheetRows = orderRows.map((r) => ({
+    'No. Order': r.booking_number,
+    'Unit / Departemen': r.department_name,
+    'Nama Kegiatan': r.activity_name,
+    'Tanggal Berangkat': formatDateTimeWib(r.departure_at),
+    Vendor: r.vendor_name,
+    'Pilihan Kendaraan': r.vehicle_choice,
+    'Jumlah Unit': r.unit_count,
+    'Sewa Kendaraan (IDR)': r.rental_cost,
+    'Biaya Tol (IDR)': r.toll_cost,
+    'Biaya Parkir (IDR)': r.parking_cost,
+    'Biaya Portal (IDR)': r.portal_cost,
+    'Biaya Makan Siang (IDR)': r.lunch_cost,
+    'Estimasi Anggaran (IDR)': r.estimated_budget,
+    'Total Realisasi (IDR)': r.realized_cost,
+    Status: r.status,
+  }));
+  const wsDetail = XLSX.utils.json_to_sheet(detailSheetRows);
+  XLSX.utils.book_append_sheet(wb, wsDetail, 'Rincian Order Eksternal');
+
+  const safeUnit = unitLabel.replace(/[^a-zA-Z0-9_-]+/g, '_');
+  XLSX.writeFile(
+    wb,
+    `LVBMS_Rekap_Biaya_Bus_Eksternal_${safeUnit}_${new Date().toISOString().slice(0, 10)}.xlsx`
+  );
+}
+
+export function exportExternalCostRecapPdf(
+  deptRows: ExternalCostRecapDeptRow[],
+  orderRows: ExternalCostRecapOrderRow[],
+  unitLabel: string
+) {
+  const doc = new jsPDF('landscape');
+  doc.setFillColor(23, 85, 206);
+  doc.rect(0, 0, 297, 26, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13);
+  doc.text('REKAPITULASI BIAYA PENGGUNAAN BUS & KENDARAAN EKSTERNAL', 14, 12);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.text(
+    `Sekolah Lazuardi (LVBMS) · Filter Unit: ${unitLabel} · Dicetak: ${formatDateTimeWib(new Date().toISOString())}`,
+    14,
+    19
+  );
+
+  doc.setTextColor(15, 23, 42);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.text('A. REKAPITULASI BIAYA PER UNIT / DEPARTEMEN', 14, 34);
+
+  const totals = deptRows.reduce(
+    (acc, d) => ({
+      orders: acc.orders + d.order_count,
+      units: acc.units + d.total_units_rented,
+      rental: acc.rental + d.total_rental_cost,
+      toll: acc.toll + d.total_toll_cost,
+      parking: acc.parking + d.total_parking_cost,
+      portal: acc.portal + d.total_portal_cost,
+      lunch: acc.lunch + d.total_lunch_cost,
+      realized: acc.realized + d.total_realized_cost,
+    }),
+    { orders: 0, units: 0, rental: 0, toll: 0, parking: 0, portal: 0, lunch: 0, realized: 0 }
+  );
+
+  autoTable(doc, {
+    startY: 37,
+    head: [['Kode', 'Unit / Departemen', 'Order', 'Bis/Unit', 'Biaya Sewa', 'Tol', 'Parkir', 'Portal', 'Makan Siang', 'Total Biaya']],
+    body: deptRows.map((d) => [
+      d.department_code,
+      d.department_name,
+      String(d.order_count),
+      String(d.total_units_rented),
+      formatIdr(d.total_rental_cost),
+      formatIdr(d.total_toll_cost),
+      formatIdr(d.total_parking_cost),
+      formatIdr(d.total_portal_cost),
+      formatIdr(d.total_lunch_cost),
+      formatIdr(d.total_realized_cost),
+    ]),
+    foot: [
+      [
+        '',
+        'TOTAL KESELURUHAN',
+        String(totals.orders),
+        String(totals.units),
+        formatIdr(totals.rental),
+        formatIdr(totals.toll),
+        formatIdr(totals.parking),
+        formatIdr(totals.portal),
+        formatIdr(totals.lunch),
+        formatIdr(totals.realized),
+      ],
+    ],
+    headStyles: { fillColor: [23, 85, 206], fontSize: 8 },
+    footStyles: { fillColor: [239, 246, 255], textColor: [15, 23, 42], fontStyle: 'bold', fontSize: 8.5 },
+    styles: { fontSize: 8, cellPadding: 2.3 },
+    columnStyles: {
+      2: { halign: 'right' },
+      3: { halign: 'right' },
+      4: { halign: 'right' },
+      5: { halign: 'right' },
+      6: { halign: 'right' },
+      7: { halign: 'right' },
+      8: { halign: 'right' },
+      9: { halign: 'right', fontStyle: 'bold' },
+    },
+  });
+
+  const afterDeptY = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || 90) + 10;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.text('B. RINCIAN ORDER BUS & KENDARAAN EKSTERNAL', 14, afterDeptY);
+
+  autoTable(doc, {
+    startY: afterDeptY + 3,
+    head: [['No. Order', 'Unit', 'Kegiatan & Jadwal', 'Vendor & Armada', 'Sewa', 'Operasional*', 'Total Realisasi', 'Status']],
+    body: orderRows.map((r) => [
+      r.booking_number,
+      r.department_code,
+      `${r.activity_name}\n${formatDateTimeWib(r.departure_at)}`,
+      `${r.vendor_name}\n${r.unit_count} x ${r.vehicle_choice}`,
+      formatIdr(r.rental_cost),
+      formatIdr(r.extra_cost),
+      formatIdr(r.realized_cost),
+      r.status,
+    ]),
+    headStyles: { fillColor: [23, 85, 206], fontSize: 8 },
+    styles: { fontSize: 7.5, cellPadding: 2.2 },
+    columnStyles: {
+      4: { halign: 'right' },
+      5: { halign: 'right' },
+      6: { halign: 'right', fontStyle: 'bold' },
+    },
+  });
+
+  const finalY = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || 170) + 7;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text('*Operasional mencakup Tol, Parkir, Portal, dan Makan Siang Kru. Order berstatus Ditolak/Dibatalkan tidak dihitung dalam total rekapitulasi.', 14, Math.min(finalY, 200));
+
+  const safeUnit = unitLabel.replace(/[^a-zA-Z0-9_-]+/g, '_');
+  doc.save(`LVBMS_Rekap_Biaya_Bus_Eksternal_${safeUnit}_${new Date().toISOString().slice(0, 10)}.pdf`);
+}
+
