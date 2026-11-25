@@ -24,6 +24,7 @@ import { formatDateTimeWib, formatDateWib, formatIdr } from '../lib/utils.ts';
 import { Inspection, MaintenancePlan, Repair, Vehicle } from '../../shared/types.ts';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card.tsx';
 import { StatusLabel } from '../components/ui/status-label.tsx';
+import { RepairAnalysisData, RepairAnalysisSection } from '../components/RepairAnalysisSection.tsx';
 
 interface FleetDashboardResponse {
   fleetStats: {
@@ -40,6 +41,7 @@ interface FleetDashboardResponse {
     expiringDocsCount: number;
     currentMonthCost: number;
   };
+  repairAnalysis?: RepairAnalysisData;
   charts: {
     monthlyCosts: { month: string; total: number }[];
     vehicleUsage: { name: string; trips: number }[];
@@ -146,6 +148,11 @@ export function FleetDashboardPage() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Vehicle Repair Analysis & Frequent Repair Vehicles */}
+      {data.repairAnalysis && (
+        <RepairAnalysisSection analysis={data.repairAnalysis} />
+      )}
 
       {/* Operational Watchlists */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

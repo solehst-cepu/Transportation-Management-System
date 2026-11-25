@@ -32,6 +32,7 @@ import { formatDateTimeWib, formatIdr } from '../lib/utils.ts';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card.tsx';
 import { StatusLabel } from '../components/ui/status-label.tsx';
 import { Button } from '../components/ui/button.tsx';
+import { RepairAnalysisData, RepairAnalysisSection } from '../components/RepairAnalysisSection.tsx';
 import { Booking, BookingStatus, Vehicle, VehicleHistory } from '../../shared/types.ts';
 
 interface ExternalCostAnalysisData {
@@ -133,6 +134,7 @@ interface AdminDashboardData {
     currentMonthCost: number;
   };
   externalCostAnalysis?: ExternalCostAnalysisData;
+  repairAnalysis?: RepairAnalysisData;
   charts: {
     monthlyCosts: { month: string; total: number }[];
     vehicleUsage: { name: string; vehicle_name: string; trips: number; cost: number }[];
@@ -828,6 +830,11 @@ export function DashboardPage() {
           </section>
         );
       })()}
+
+      {/* Vehicle Repair Analysis & Frequent Repair Vehicles */}
+      {data.repairAnalysis && (
+        <RepairAnalysisSection analysis={data.repairAnalysis} showFleetLink />
+      )}
 
       {/* Recent Bookings & Fleet Activity */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

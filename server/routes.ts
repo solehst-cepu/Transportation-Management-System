@@ -590,6 +590,239 @@ apiRouter.get('/dashboard/summary', requireAuth, async (req: AuthedRequest, res:
     .sort((a, b) => (b.departure_at || '').localeCompare(a.departure_at || ''))
     .slice(0, 12);
 
+  // Vehicle Repair Analysis & Frequent Repair Vehicles
+  const repairLinkedIds = new Set(db.REPAIRS.map((r) => r.repair_id));
+  const repairExpenseByRef = new Map<string, number>();
+  const manualRepairExpensesByVehicle = new Map<string, number>();
+  for (const exp of db.EXPENSES) {
+    const amt = Number(exp.amount || 0);
+    if (exp.reference_type === 'REPAIR' && exp.reference_id && repairLinkedIds.has(exp.reference_id)) {
+      repairExpenseByRef.set(
+        exp.reference_id,
+        (repairExpenseByRef.get(exp.reference_id) || 0) + amt
+      );
+    } else if (exp.category === 'Perbaikan') {
+      manualRepairExpensesByVehicle.set(
+        exp.vehicle_id,
+        (manualRepairExpensesByVehicle.get(exp.vehicle_id) || 0) + amt
+      );
+    }
+  }
+
+  const enrichedRepairs = db.REPAIRS.map((r) => {
+    const veh = vehiclesWithUsage.find((v) => v.vehicle_id === r.vehicle_id);
+    const linkedActual = repairExpenseByRef.get(r.repair_id) || 0;
+    const actualCost = Number(r.actual_cost || 0) > 0 ? Number(r.actual_cost || 0) : linkedActual;
+    const estimatedCost = Number(r.estimated_cost || 0);
+    return {
+      ...r,
+      plate_number: veh?.plate_number || r.vehicle_id,
+      vehicle_name: veh?.vehicle_name || 'Kendaraan Tidak Terdaftar',
+      actual_cost: actualCost,
+      estimated_cost: estimatedCost,
+      effective_cost: actualCost > 0 ? actualCost : estimatedCost,
+    };
+  });
+
+  const completedRepairStatuses: RepairStatus[] = [
+    'Selesai Diperbaiki',
+    'Verifikasi Hasil Perbaikan',
+    'Ditutup',
+  ];
+  const waitingRepairStatuses: RepairStatus[] = [
+    'Dilaporkan',
+    'Dalam Pemeriksaan',
+    'Menunggu Persetujuan GA',
+    'Menunggu Suku Cadang',
+  ];
+
+  let durationSumDays = 0;
+  let durationCount = 0;
+  for (const r of enrichedRepairs) {
+    if (r.entry_date && r.actual_completion_date) {
+      const startMs = new Date(r.entry_date).getTime();
+      const endMs = new Date(r.actual_completion_date).getTime();
+      if (!Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs >= startMs) {
+        durationSumDays += Math.round((endMs - startMs) / (1000 * 60 * 60 * 24));
+        durationCount += 1;
+      }
+    }
+  }
+
+  const repairVehicleStatsMap = new Map<
+    string,
+    {
+      vehicle_id: string;
+      plate_number: string;
+      vehicle_name: string;
+      brand: string;
+      model: string;
+      eligibility_status: string;
+      admin_status: string;
+      repair_count: number;
+      active_repair_count: number;
+      completed_repair_count: number;
+      damage_report_count: number;
+      total_estimated_cost: number;
+      total_actual_cost: number;
+      effective_cost: number;
+      last_repair_date: string;
+      last_diagnosis: string;
+      last_workshop: string;
+      last_status: string;
+      is_frequent: boolean;
+    }
+  >();
+
+  for (const v of vehiclesWithUsage) {
+    const vRepairs = enrichedRepairs
+      .filter((r) => r.vehicle_id === v.vehicle_id)
+      .sort((a, b) => (b.entry_date || '').localeCompare(a.entry_date || ''));
+    const vDamages = db.DAMAGE_REPORTS
+      .filter((d) => d.vehicle_id === v.vehicle_id)
+      .sort((a, b) => (b.incident_date || '').localeCompare(a.incident_date || ''));
+    const manualExpense = manualRepairExpensesByVehicle.get(v.vehicle_id) || 0;
+
+    if (vRepairs.length === 0 && vDamages.length === 0 && manualExpense === 0) continue;
+
+    const totalEstimated = vRepairs.reduce((s, r) => s + r.estimated_cost, 0);
+    const totalActual = vRepairs.reduce((s, r) => s + r.actual_cost, 0) + manualExpense;
+    const totalEffective = vRepairs.reduce((s, r) => s + r.effective_cost, 0) + manualExpense;
+    const latestRepair = vRepairs[0];
+    const latestDamage = vDamages[0];
+
+    repairVehicleStatsMap.set(v.vehicle_id, {
+      vehicle_id: v.vehicle_id,
+      plate_number: v.plate_number,
+      vehicle_name: v.vehicle_name,
+      brand: v.brand,
+      model: v.model,
+      eligibility_status: v.eligibility_status,
+      admin_status: v.admin_status,
+      repair_count: vRepairs.length,
+      active_repair_count: vRepairs.filter((r) => r.status !== 'Ditutup').length,
+      completed_repair_count: vRepairs.filter((r) => completedRepairStatuses.includes(r.status)).length,
+      damage_report_count: vDamages.length,
+      total_estimated_cost: totalEstimated,
+      total_actual_cost: totalActual,
+      effective_cost: totalEffective,
+      last_repair_date: latestRepair?.entry_date || latestDamage?.incident_date || '',
+      last_diagnosis: latestRepair?.diagnosis || latestDamage?.description || '-',
+      last_workshop: latestRepair?.workshop_name || '-',
+      last_status: latestRepair?.status || latestDamage?.status || '-',
+      is_frequent: vRepairs.length >= 2,
+    });
+  }
+
+  // Ensure any repairs referencing a vehicle_id not in db.VEHICLES are also represented
+  for (const r of enrichedRepairs) {
+    if (!repairVehicleStatsMap.has(r.vehicle_id)) {
+      const existing = repairVehicleStatsMap.get(r.vehicle_id) || {
+        vehicle_id: r.vehicle_id,
+        plate_number: r.plate_number,
+        vehicle_name: r.vehicle_name,
+        brand: '-',
+        model: '-',
+        eligibility_status: 'belum_diverifikasi',
+        admin_status: 'aktif',
+        repair_count: 0,
+        active_repair_count: 0,
+        completed_repair_count: 0,
+        damage_report_count: db.DAMAGE_REPORTS.filter((d) => d.vehicle_id === r.vehicle_id).length,
+        total_estimated_cost: 0,
+        total_actual_cost: 0,
+        effective_cost: 0,
+        last_repair_date: r.entry_date || '',
+        last_diagnosis: r.diagnosis || '-',
+        last_workshop: r.workshop_name || '-',
+        last_status: r.status,
+        is_frequent: false,
+      };
+      existing.repair_count += 1;
+      if (r.status !== 'Ditutup') existing.active_repair_count += 1;
+      if (completedRepairStatuses.includes(r.status)) existing.completed_repair_count += 1;
+      existing.total_estimated_cost += r.estimated_cost;
+      existing.total_actual_cost += r.actual_cost;
+      existing.effective_cost += r.effective_cost;
+      if ((r.entry_date || '') >= existing.last_repair_date) {
+        existing.last_repair_date = r.entry_date || existing.last_repair_date;
+        existing.last_diagnosis = r.diagnosis || existing.last_diagnosis;
+        existing.last_workshop = r.workshop_name || existing.last_workshop;
+        existing.last_status = r.status;
+      }
+      existing.is_frequent = existing.repair_count >= 2;
+      repairVehicleStatsMap.set(r.vehicle_id, existing);
+    }
+  }
+
+  const frequentRepairVehicles = Array.from(repairVehicleStatsMap.values()).sort((a, b) => {
+    if (b.repair_count !== a.repair_count) return b.repair_count - a.repair_count;
+    if (b.damage_report_count !== a.damage_report_count) {
+      return b.damage_report_count - a.damage_report_count;
+    }
+    if (b.effective_cost !== a.effective_cost) return b.effective_cost - a.effective_cost;
+    return (b.last_repair_date || '').localeCompare(a.last_repair_date || '');
+  });
+
+  const monthlyRepairsMap = new Map<
+    string,
+    { month: string; repair_count: number; estimated_cost: number; actual_cost: number }
+  >();
+  for (const ym of monthlyCostsMap.keys()) {
+    monthlyRepairsMap.set(ym, {
+      month: ym,
+      repair_count: 0,
+      estimated_cost: 0,
+      actual_cost: 0,
+    });
+  }
+  for (const r of enrichedRepairs) {
+    const rawYm = String(r.entry_date || r.actual_completion_date || '').slice(0, 7);
+    const ym = /^\d{4}-\d{2}$/.test(rawYm) ? rawYm : currentMonth;
+    let bucket = monthlyRepairsMap.get(ym);
+    if (!bucket) {
+      bucket = {
+        month: ym,
+        repair_count: 0,
+        estimated_cost: 0,
+        actual_cost: 0,
+      };
+      monthlyRepairsMap.set(ym, bucket);
+    }
+    bucket.repair_count += 1;
+    bucket.estimated_cost += r.estimated_cost;
+    bucket.actual_cost += r.actual_cost;
+  }
+
+  const repairStatusCountMap = new Map<string, number>();
+  for (const r of enrichedRepairs) {
+    repairStatusCountMap.set(r.status, (repairStatusCountMap.get(r.status) || 0) + 1);
+  }
+
+  const repairWorkshopMap = new Map<
+    string,
+    { workshop_name: string; repair_count: number; total_cost: number }
+  >();
+  for (const r of enrichedRepairs) {
+    const wName = (r.workshop_name || '').trim() || 'Bengkel Belum Ditentukan';
+    const existing = repairWorkshopMap.get(wName) || {
+      workshop_name: wName,
+      repair_count: 0,
+      total_cost: 0,
+    };
+    existing.repair_count += 1;
+    existing.total_cost += r.effective_cost;
+    repairWorkshopMap.set(wName, existing);
+  }
+
+  const totalManualRepairExpenses = Array.from(manualRepairExpensesByVehicle.values()).reduce(
+    (s, n) => s + n,
+    0
+  );
+  const totalRepairEstimatedCost = enrichedRepairs.reduce((s, r) => s + r.estimated_cost, 0);
+  const totalRepairActualCost =
+    enrichedRepairs.reduce((s, r) => s + r.actual_cost, 0) + totalManualRepairExpenses;
+
   res.json({
     role: 'ADMIN',
     bookingStats: {
@@ -658,6 +891,40 @@ apiRouter.get('/dashboard/summary', requireAuth, async (req: AuthedRequest, res:
       byCostComponent,
       byVendor: Array.from(extVendorMap.values()).sort((a, b) => b.total_cost - a.total_cost).slice(0, 5),
       recentExecutedExternal,
+    },
+    repairAnalysis: {
+      totalRepairs: enrichedRepairs.length,
+      activeRepairsCount: activeRepairs.length,
+      completedRepairsCount: enrichedRepairs.filter((r) =>
+        completedRepairStatuses.includes(r.status)
+      ).length,
+      waitingCount: enrichedRepairs.filter((r) =>
+        waitingRepairStatuses.includes(r.status)
+      ).length,
+      totalDamageReports: db.DAMAGE_REPORTS.length,
+      openDamageReports: db.DAMAGE_REPORTS.filter((d) => d.status !== 'Selesai').length,
+      totalEstimatedCost: totalRepairEstimatedCost,
+      totalActualCost: totalRepairActualCost,
+      totalEffectiveCost:
+        enrichedRepairs.reduce((s, r) => s + r.effective_cost, 0) + totalManualRepairExpenses,
+      avgRepairDurationDays:
+        durationCount > 0 ? Math.round((durationSumDays / durationCount) * 10) / 10 : 0,
+      frequentVehiclesCount: frequentRepairVehicles.filter((v) => v.is_frequent).length,
+      vehiclesWithRepairsCount: frequentRepairVehicles.length,
+      frequentRepairVehicles,
+      monthlyRepairs: Array.from(monthlyRepairsMap.values()).sort((a, b) =>
+        a.month.localeCompare(b.month)
+      ),
+      byStatus: Array.from(repairStatusCountMap.entries()).map(([status, count]) => ({
+        status,
+        count,
+      })),
+      byWorkshop: Array.from(repairWorkshopMap.values())
+        .sort((a, b) => b.repair_count - a.repair_count || b.total_cost - a.total_cost)
+        .slice(0, 5),
+      recentRepairs: [...enrichedRepairs]
+        .sort((a, b) => (b.entry_date || '').localeCompare(a.entry_date || ''))
+        .slice(0, 8),
     },
     charts: {
       monthlyCosts: Array.from(monthlyCostsMap.entries()).map(([month, total]) => ({
