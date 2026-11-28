@@ -132,7 +132,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/master/vendors': 'Master Vendor Transportasi',
   '/master/vehicle-types': 'Master Jenis Kendaraan',
   '/master/admins': 'Pengelolaan Akun Administrator',
-  '/reports': 'Laporan Terintegrasi LVBMS',
+  '/reports': 'Laporan Terintegrasi TIME',
   '/settings': 'Pengaturan Sistem & Audit Logs',
   '/profile': 'Profil Pengguna Sekolah',
 };
@@ -148,7 +148,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
     PAGE_TITLES[location.pathname] ||
     (location.pathname.startsWith('/transportation/vehicles/')
       ? 'Detail Armada Kendaraan'
-      : 'Lazuardi LVBMS');
+      : 'TIME - Transportation Integrated Management Environment');
 
   const handleLogout = async () => {
     await logout();
@@ -158,16 +158,16 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const renderNavContent = () => (
     <div className="flex h-full flex-col bg-white border-r border-slate-200">
       <div className="flex items-center justify-between px-5 h-16 border-b border-slate-200 shrink-0">
-        <Link to="/dashboard" className="flex items-center gap-2.5" onClick={() => setMobileOpen(false)}>
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#1755CE] text-white font-display font-bold text-sm">
-            LZ
+        <Link to="/dashboard" className="flex items-center gap-2.5 min-w-0" onClick={() => setMobileOpen(false)}>
+          <div className="flex h-9 px-2 shrink-0 items-center justify-center rounded-lg bg-[#1755CE] text-white font-display font-bold text-xs tracking-wider">
+            TIME
           </div>
-          <div className="leading-tight">
-            <div className="font-display font-bold text-sm text-slate-900 tracking-tight">
-              LAZUARDI LVBMS
+          <div className="leading-tight min-w-0">
+            <div className="font-display font-bold text-sm text-slate-900 tracking-tight truncate">
+              TIME
             </div>
-            <div className="text-[11px] text-slate-500">
-              {user?.role === 'ADMIN' ? 'General Affairs ERP' : 'Portal Transportasi'}
+            <div className="text-[10px] text-slate-500 leading-snug line-clamp-2">
+              Transportation Integrated Management Environment
             </div>
           </div>
         </Link>

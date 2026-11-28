@@ -214,7 +214,7 @@ export function SettingsPage() {
   const [sheetKeys, setSheetKeys] = useState<string[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
 
-  const [newSheetTitle, setNewSheetTitle] = useState('LVBMS Database - Sekolah Lazuardi');
+  const [newSheetTitle, setNewSheetTitle] = useState('TIME Database - Sekolah Lazuardi');
   const [existingSheetInput, setExistingSheetInput] = useState('');
   const [connectMode, setConnectMode] = useState<'push' | 'pull'>('push');
   const [confirmAction, setConfirmAction] = useState<ConfirmActionType>(null);
@@ -246,7 +246,7 @@ export function SettingsPage() {
     e.preventDefault();
     if (!settings) return;
     await apiRequest('/api/settings', { method: 'PUT', body: JSON.stringify(settings) });
-    notify('Pengaturan sistem LVBMS disimpan.', 'success');
+    notify('Pengaturan sistem TIME disimpan.', 'success');
   };
 
   const handleConfirmDeleteAuditLog = async () => {
@@ -649,7 +649,7 @@ export function SettingsPage() {
                   <Input
                     value={newSheetTitle}
                     onChange={(e) => setNewSheetTitle(e.target.value)}
-                    placeholder="LVBMS Database - Sekolah Lazuardi"
+                    placeholder="TIME Database - Sekolah Lazuardi"
                   />
                 </div>
                 <div className="flex justify-end">
@@ -926,7 +926,7 @@ export function SettingsPage() {
               <>
                 <p>
                   Sistem akan membuat spreadsheet baru berjudul{' '}
-                  <strong className="text-slate-900">"{newSheetTitle}"</strong> di Google Drive akun Anda dan mengisi seluruh data LVBMS saat ini ke dalam{' '}
+                  <strong className="text-slate-900">"{newSheetTitle}"</strong> di Google Drive akun Anda dan mengisi seluruh data TIME saat ini ke dalam{' '}
                   <strong className="text-slate-900">{sheetKeys.length || 20} tab sheet</strong>:
                 </p>
                 <div className="max-h-32 overflow-y-auto rounded-lg bg-slate-50 border border-slate-200 p-2.5 font-mono text-[11px] text-slate-700 grid grid-cols-2 gap-1">
@@ -957,8 +957,8 @@ export function SettingsPage() {
             {confirmAction?.type === 'sync' && (
               <p>
                 {confirmAction.direction === 'push'
-                  ? `Seluruh 20 tab pada "${oauthSheet?.title}" akan diperbarui menggunakan data terbaru dari aplikasi LVBMS.`
-                  : `Data aplikasi LVBMS akan dimuat ulang dari "${oauthSheet?.title}". Pastikan tidak ada perubahan lokal yang belum tersimpan.`}
+                  ? `Seluruh 20 tab pada "${oauthSheet?.title}" akan diperbarui menggunakan data terbaru dari aplikasi TIME.`
+                  : `Data aplikasi TIME akan dimuat ulang dari "${oauthSheet?.title}". Pastikan tidak ada perubahan lokal yang belum tersimpan.`}
               </p>
             )}
 

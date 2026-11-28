@@ -3936,7 +3936,7 @@ apiRouter.put('/settings', requireAuth, requireRole('ADMIN'), async (req: Authed
       updated_at: new Date().toISOString(),
     };
     db.SETTINGS = [next];
-    appendAuditLog(db, req.sessionUser!, 'UPDATE_SETTINGS', 'SETTINGS', 'app-settings', 'Memperbarui konfigurasi aplikasi LVBMS');
+    appendAuditLog(db, req.sessionUser!, 'UPDATE_SETTINGS', 'SETTINGS', 'app-settings', 'Memperbarui konfigurasi aplikasi TIME');
     return next;
   });
   res.json({ settings: updated });
@@ -3994,7 +3994,7 @@ apiRouter.post(
     }
 
     try {
-      const title = String(req.body?.title || 'LVBMS Database - Sekolah Lazuardi');
+      const title = String(req.body?.title || 'TIME Database - Sekolah Lazuardi');
       const result = await dbStore.provisionNewSpreadsheet(oauthToken, title, req.sessionUser!.email);
       await dbStore.mutate(['AUDIT_LOGS'], (db) => {
         appendAuditLog(

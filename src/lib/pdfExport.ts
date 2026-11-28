@@ -21,7 +21,7 @@ export function exportBookingSlipPdf(booking: EnrichedBookingForPdf) {
   doc.setFontSize(14);
   doc.text('SEKOLAH LAZUARDI', 14, 12);
   doc.setFontSize(10);
-  doc.text('Bukti Pemesanan Kendaraan & Transportasi (LVBMS)', 14, 19);
+  doc.text('Bukti Pemesanan Kendaraan & Transportasi (TIME)', 14, 19);
 
   doc.setTextColor(15, 23, 42);
   doc.setFontSize(12);
@@ -302,7 +302,7 @@ export function exportExpensesExcel(expenses: Expense[], vehicles: Vehicle[]) {
   const ws = XLSX.utils.json_to_sheet(rows);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Biaya Operasional');
-  XLSX.writeFile(wb, `LVBMS_Biaya_Operasional_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  XLSX.writeFile(wb, `TIME_Biaya_Operasional_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
 export function exportExpensesPdf(expenses: Expense[], vehicles: Vehicle[]) {
@@ -332,7 +332,7 @@ export function exportExpensesPdf(expenses: Expense[], vehicles: Vehicle[]) {
     styles: { fontSize: 8 },
   });
 
-  doc.save(`LVBMS_Laporan_Biaya_${new Date().toISOString().slice(0, 10)}.pdf`);
+  doc.save(`TIME_Laporan_Biaya_${new Date().toISOString().slice(0, 10)}.pdf`);
 }
 
 export interface ExternalCostRecapDeptRow {
@@ -418,7 +418,7 @@ export function exportExternalCostRecapExcel(
   const safeUnit = unitLabel.replace(/[^a-zA-Z0-9_-]+/g, '_');
   XLSX.writeFile(
     wb,
-    `LVBMS_Rekap_Biaya_Bus_Eksternal_${safeUnit}_${new Date().toISOString().slice(0, 10)}.xlsx`
+    `TIME_Rekap_Biaya_Bus_Eksternal_${safeUnit}_${new Date().toISOString().slice(0, 10)}.xlsx`
   );
 }
 
@@ -437,7 +437,7 @@ export function exportExternalCostRecapPdf(
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
   doc.text(
-    `Sekolah Lazuardi (LVBMS) · Filter Unit: ${unitLabel} · Dicetak: ${formatDateTimeWib(new Date().toISOString())}`,
+    `Sekolah Lazuardi (TIME) · Filter Unit: ${unitLabel} · Dicetak: ${formatDateTimeWib(new Date().toISOString())}`,
     14,
     19
   );
@@ -539,6 +539,6 @@ export function exportExternalCostRecapPdf(
   doc.text('*Operasional mencakup Tol, Parkir, Portal, dan Makan Siang Kru. Order berstatus Ditolak/Dibatalkan tidak dihitung dalam total rekapitulasi.', 14, Math.min(finalY, 200));
 
   const safeUnit = unitLabel.replace(/[^a-zA-Z0-9_-]+/g, '_');
-  doc.save(`LVBMS_Rekap_Biaya_Bus_Eksternal_${safeUnit}_${new Date().toISOString().slice(0, 10)}.pdf`);
+  doc.save(`TIME_Rekap_Biaya_Bus_Eksternal_${safeUnit}_${new Date().toISOString().slice(0, 10)}.pdf`);
 }
 

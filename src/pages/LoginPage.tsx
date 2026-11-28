@@ -177,19 +177,19 @@ export function LoginPage() {
 
         <div className="relative z-10 p-6 sm:p-10">
           <div className="inline-flex items-center gap-3">
-            <div className="h-10 w-10 rounded-lg bg-white text-[#1755CE] font-display font-bold flex items-center justify-center text-base">
-              LZ
+            <div className="h-10 px-2.5 rounded-lg bg-white text-[#1755CE] font-display font-bold flex items-center justify-center text-sm tracking-wider">
+              TIME
             </div>
             <div>
               <div className="font-display font-bold text-base tracking-tight">SEKOLAH LAZUARDI</div>
-              <div className="text-xs text-blue-100">General Affairs & Fleet Operations</div>
+              <div className="text-xs text-blue-100">Transportation Integrated Management Environment</div>
             </div>
           </div>
         </div>
 
         <div className="relative z-10 p-6 sm:p-10 max-w-2xl space-y-4">
           <h1 className="font-display text-2xl sm:text-4xl font-bold leading-tight text-balance">
-            Lazuardi Vehicle Booking & Transportation Management System
+            TIME - Transportation Integrated Management Environment
           </h1>
           <p className="text-sm sm:text-base text-blue-100 leading-relaxed">
             Platform terpusat untuk pengajuan kendaraan dinas sekolah, penyewaan bus eksternal,
@@ -209,7 +209,7 @@ export function LoginPage() {
       <div className="lg:col-span-5 flex items-center justify-center p-6 sm:p-12 bg-white">
         <div className="w-full max-w-md space-y-6">
           <div>
-            <h2 className="font-display text-2xl font-bold text-slate-900">Masuk ke LVBMS</h2>
+            <h2 className="font-display text-2xl font-bold text-slate-900">Masuk ke TIME</h2>
             <p className="mt-1.5 text-sm text-slate-500">
               Autentikasi Google Workspace SSO khusus akun resmi{' '}
               <span className="font-semibold text-slate-800">@{allowedDomain}</span>.

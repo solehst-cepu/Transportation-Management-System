@@ -1172,7 +1172,7 @@ function createInitialSeed(): DatabaseSnapshot {
         action: 'SYSTEM_BOOTSTRAP',
         entity_type: 'SYSTEM',
         entity_id: 'lvbms-core',
-        summary: 'Inisialisasi master data dan konfigurasi LVBMS Sekolah Lazuardi.',
+        summary: 'Inisialisasi master data dan konfigurasi TIME Sekolah Lazuardi.',
       },
     ],
   };
@@ -1235,7 +1235,7 @@ export class LvbmsDataStore {
         return {
           spreadsheetId: id,
           spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${id}/edit`,
-          title: 'LVBMS Database (Env Configured)',
+          title: 'TIME Database (Env Configured)',
           connectedAt: '',
           connectedBy: 'Environment Variable',
           lastSyncAt: '',
@@ -1945,7 +1945,7 @@ export class LvbmsDataStore {
       const sheets = google.sheets({ version: 'v4', auth });
       const snapshot = this.cache ? structuredClone(this.cache) : this.readLocalSnapshotOrSeed();
 
-      const cleanTitle = title.trim() || `LVBMS Database - Sekolah Lazuardi`;
+      const cleanTitle = title.trim() || `TIME Database - Sekolah Lazuardi`;
       const created = await sheets.spreadsheets.create({
         requestBody: {
           properties: {
@@ -2006,7 +2006,7 @@ export class LvbmsDataStore {
       const sheets = google.sheets({ version: 'v4', auth });
 
       const meta = await sheets.spreadsheets.get({ spreadsheetId });
-      const title = meta.data.properties?.title || 'LVBMS Google Sheet';
+      const title = meta.data.properties?.title || 'TIME Google Sheet';
       const spreadsheetUrl =
         meta.data.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
 
