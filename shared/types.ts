@@ -589,3 +589,107 @@ export const INITIAL_INSPECTION_TEMPLATE_ITEMS: InspectionTemplateItem[] = [
   { item_id: 'ext-spion', category: 'G. Eksterior', label: 'Spion kiri & kanan', is_critical: true, order: 33 },
   { item_id: 'ext-kebersihan', category: 'G. Eksterior', label: 'Kebersihan eksterior', is_critical: false, order: 34 },
 ];
+
+export interface OrderPerformanceMetrics {
+  total_submitted: number;
+  responded_count: number;
+  pending_response_count: number;
+  ready_count: number;
+  completed_count: number;
+  in_progress_count: number;
+  rejected_count: number;
+  cancelled_count: number;
+  response_rate_pct: number;
+  completion_rate_pct: number;
+  sla_response_met_count: number;
+  sla_response_rate_pct: number;
+  sla_process_met_count: number;
+  sla_process_rate_pct: number;
+  on_time_departure_count: number;
+  on_time_departure_eligible_count: number;
+  on_time_departure_rate_pct: number;
+  avg_response_minutes: number | null;
+  median_response_minutes: number | null;
+  min_response_minutes: number | null;
+  max_response_minutes: number | null;
+  avg_processing_minutes: number | null;
+  avg_completion_minutes: number | null;
+}
+
+export interface OrderPerformanceDeptRow extends OrderPerformanceMetrics {
+  department_id: string;
+  department_code: string;
+  department_name: string;
+}
+
+export interface OrderPerformanceKindRow extends OrderPerformanceMetrics {
+  kind: 'INTERNAL' | 'EXTERNAL';
+  label: string;
+}
+
+export interface OrderPerformanceResponderRow {
+  actor_email: string;
+  actor_name: string;
+  handled_count: number;
+  sla_met_count: number;
+  sla_rate_pct: number;
+  avg_response_minutes: number | null;
+  completed_count: number;
+}
+
+export interface OrderPerformanceMonthlyRow {
+  month: string;
+  label: string;
+  total_submitted: number;
+  responded_count: number;
+  completed_count: number;
+  avg_response_hours: number;
+  sla_response_rate_pct: number;
+}
+
+export interface OrderPerformanceRow {
+  booking_id: string;
+  booking_number: string;
+  booking_kind: 'INTERNAL' | 'EXTERNAL';
+  activity_name: string;
+  department_id: string;
+  department_code: string;
+  department_name: string;
+  requester_name: string;
+  submitted_at: string;
+  departure_at: string;
+  first_response_at: string;
+  first_responder_name: string;
+  first_responder_email: string;
+  first_response_status: string;
+  ready_at: string;
+  completed_at: string;
+  status: BookingStatus;
+  response_minutes: number | null;
+  processing_minutes: number | null;
+  completion_minutes: number | null;
+  open_age_minutes: number | null;
+  response_sla_met: boolean | null;
+  process_sla_met: boolean | null;
+  ready_before_departure: boolean | null;
+  response_sla_label:
+    | 'Respon Tepat SLA'
+    | 'Respon Melebihi SLA'
+    | 'Menunggu (> 24 Jam)'
+    | 'Menunggu Respon GA'
+    | 'Dibatalkan Pemohon';
+}
+
+export interface OrderPerformanceReport {
+  sla_target_response_hours: number;
+  sla_target_process_hours: number;
+  total_drafts: number;
+  summary: OrderPerformanceMetrics;
+  byKind: OrderPerformanceKindRow[];
+  byDepartment: OrderPerformanceDeptRow[];
+  byResponder: OrderPerformanceResponderRow[];
+  byStatus: { status: string; count: number }[];
+  monthlyTrend: OrderPerformanceMonthlyRow[];
+  orders: OrderPerformanceRow[];
+}
+

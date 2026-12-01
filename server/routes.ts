@@ -32,11 +32,19 @@ import { dbStore, runWithGoogleOAuthToken, SHEET_KEYS, SheetsSyncError } from '.
 import {
   Booking,
   BookingStatus,
+  Department,
   ExternalBudgetAttachment,
   INITIAL_INSPECTION_TEMPLATE_ITEMS,
   Inspection,
   InspectionItemResult,
   MaintenancePlan,
+  OrderPerformanceDeptRow,
+  OrderPerformanceKindRow,
+  OrderPerformanceMetrics,
+  OrderPerformanceMonthlyRow,
+  OrderPerformanceReport,
+  OrderPerformanceResponderRow,
+  OrderPerformanceRow,
   Repair,
   RepairStatus,
   UserRole,
@@ -318,6 +326,434 @@ function extractExternalBookingCostSummary(
     estimated_budget: Number(b.estimated_budget || 0),
     realized_cost: realizedCost,
     has_budget_attachment: Boolean(att),
+  };
+}
+
+const SLA_RESPONSE_HOURS = 24;
+const SLA_PROCESS_HOURS = 48;
+
+const ADMIN_RESPONSE_STATUSES = new Set<string>([
+  'Dalam Review GA',
+  'Perlu Revisi',
+  'Disetujui',
+  'Dijadwalkan',
+  'Pencarian Vendor',
+  'Menunggu Penawaran',
+  'Penawaran Diterima',
+  'Vendor Dipilih',
+  'Dipesan',
+  'Dalam Perjalanan',
+  'Selesai',
+  'Ditolak',
+]);
+
+const READY_INTERNAL_PRIORITY_STATUSES = new Set<string>([
+  'Dijadwalkan',
+  'Dalam Perjalanan',
+  'Selesai',
+]);
+const READY_INTERNAL_ANY_STATUSES = new Set<string>([
+  'Dijadwalkan',
+  'Disetujui',
+  'Dalam Perjalanan',
+  'Selesai',
+]);
+const READY_EXTERNAL_PRIORITY_STATUSES = new Set<string>([
+  'Vendor Dipilih',
+  'Dipesan',
+  'Dalam Perjalanan',
+  'Selesai',
+]);
+const READY_EXTERNAL_ANY_STATUSES = new Set<string>([
+  'Vendor Dipilih',
+  'Dipesan',
+  'Disetujui',
+  'Dalam Perjalanan',
+  'Selesai',
+]);
+
+function parseTimestampMs(iso: string | undefined | null): number | null {
+  if (!iso) return null;
+  const ms = new Date(iso).getTime();
+  return Number.isNaN(ms) ? null : ms;
+}
+
+function round1(val: number): number {
+  return Math.round(val * 10) / 10;
+}
+
+function avgOrNull(values: number[]): number | null {
+  if (values.length === 0) return null;
+  return Math.round(values.reduce((s, v) => s + v, 0) / values.length);
+}
+
+function medianOrNull(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 0) {
+    return Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+  }
+  return Math.round(sorted[mid]);
+}
+
+function aggregateOrderPerformanceMetrics(rows: OrderPerformanceRow[]): OrderPerformanceMetrics {
+  const totalSubmitted = rows.length;
+  const cancelledCount = rows.filter((r) => r.status === 'Dibatalkan').length;
+  const rejectedCount = rows.filter((r) => r.status === 'Ditolak').length;
+  const completedCount = rows.filter((r) => r.status === 'Selesai').length;
+  const inProgressCount = rows.filter(
+    (r) => !['Selesai', 'Ditolak', 'Dibatalkan', 'Draft'].includes(r.status)
+  ).length;
+
+  const respondedRows = rows.filter((r) => r.response_minutes !== null);
+  const respondedCount = respondedRows.length;
+  const pendingResponseCount = rows.filter(
+    (r) => r.response_minutes === null && !['Dibatalkan', 'Ditolak', 'Selesai', 'Draft'].includes(r.status)
+  ).length;
+
+  const readyRows = rows.filter((r) => r.processing_minutes !== null);
+  const readyCount = readyRows.length;
+
+  const completedRows = rows.filter((r) => r.status === 'Selesai' && r.completion_minutes !== null);
+
+  const responseValues = respondedRows.map((r) => r.response_minutes as number);
+  const processingValues = readyRows.map((r) => r.processing_minutes as number);
+  const completionValues = completedRows.map((r) => r.completion_minutes as number);
+
+  const slaResponseMetCount = respondedRows.filter((r) => r.response_sla_met === true).length;
+  const slaProcessMetCount = readyRows.filter((r) => r.process_sla_met === true).length;
+
+  const depEligibleRows = rows.filter((r) => r.ready_before_departure !== null && r.status !== 'Dibatalkan' && r.status !== 'Ditolak');
+  const onTimeDepCount = depEligibleRows.filter((r) => r.ready_before_departure === true).length;
+
+  const effectiveDenominator = Math.max(0, totalSubmitted - cancelledCount);
+
+  return {
+    total_submitted: totalSubmitted,
+    responded_count: respondedCount,
+    pending_response_count: pendingResponseCount,
+    ready_count: readyCount,
+    completed_count: completedCount,
+    in_progress_count: inProgressCount,
+    rejected_count: rejectedCount,
+    cancelled_count: cancelledCount,
+    response_rate_pct:
+      effectiveDenominator > 0 ? round1((respondedCount / effectiveDenominator) * 100) : 0,
+    completion_rate_pct:
+      effectiveDenominator > 0 ? round1((completedCount / effectiveDenominator) * 100) : 0,
+    sla_response_met_count: slaResponseMetCount,
+    sla_response_rate_pct:
+      respondedCount > 0 ? round1((slaResponseMetCount / respondedCount) * 100) : 0,
+    sla_process_met_count: slaProcessMetCount,
+    sla_process_rate_pct:
+      readyCount > 0 ? round1((slaProcessMetCount / readyCount) * 100) : 0,
+    on_time_departure_count: onTimeDepCount,
+    on_time_departure_eligible_count: depEligibleRows.length,
+    on_time_departure_rate_pct:
+      depEligibleRows.length > 0 ? round1((onTimeDepCount / depEligibleRows.length) * 100) : 0,
+    avg_response_minutes: avgOrNull(responseValues),
+    median_response_minutes: medianOrNull(responseValues),
+    min_response_minutes: responseValues.length > 0 ? Math.min(...responseValues) : null,
+    max_response_minutes: responseValues.length > 0 ? Math.max(...responseValues) : null,
+    avg_processing_minutes: avgOrNull(processingValues),
+    avg_completion_minutes: avgOrNull(completionValues),
+  };
+}
+
+function buildOrderPerformanceReport(
+  db: Awaited<ReturnType<typeof dbStore.getSnapshot>>,
+  scopedBookings: Booking[],
+  targetDepartments: Department[],
+  nowMs = Date.now()
+): OrderPerformanceReport {
+  const monthNamesId = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  let totalDrafts = 0;
+  const orderRows: OrderPerformanceRow[] = [];
+
+  for (const b of scopedBookings) {
+    const traces = (Array.isArray(b.approval_history) ? b.approval_history : [])
+      .filter((t) => parseTimestampMs(t.timestamp) !== null)
+      .sort((a, c) => (parseTimestampMs(a.timestamp) || 0) - (parseTimestampMs(c.timestamp) || 0));
+
+    const submittedTrace = traces.find((t) => String(t.to_status || '').trim() === 'Diajukan');
+    const currentStatus = String(b.status || '').trim() as BookingStatus;
+
+    if (currentStatus === 'Draft' && !submittedTrace) {
+      totalDrafts += 1;
+      continue;
+    }
+
+    const submittedAt =
+      submittedTrace?.timestamp || b.submitted_at || traces[0]?.timestamp || b.updated_at || '';
+    const submittedMs = parseTimestampMs(submittedAt);
+    if (submittedMs === null) continue;
+
+    const requesterEmailLower = String(b.requester_email || '').trim().toLowerCase();
+    const isExt = isExternalBooking(b);
+    const kind: 'INTERNAL' | 'EXTERNAL' = isExt ? 'EXTERNAL' : 'INTERNAL';
+
+    const rawDept = String(b.department_id || '').trim();
+    const dept = db.DEPARTMENTS.find(
+      (d) =>
+        d.department_id === rawDept ||
+        d.department_code.toLowerCase() === rawDept.toLowerCase() ||
+        d.department_name.toLowerCase() === rawDept.toLowerCase()
+    );
+
+    // First admin response trace
+    let firstRespTrace = traces.find((t) => {
+      const tMs = parseTimestampMs(t.timestamp) || 0;
+      const toSt = String(t.to_status || '').trim();
+      const actorEmail = String(t.actor_email || '').trim().toLowerCase();
+      if (tMs < submittedMs) return false;
+      if (toSt === 'Diajukan' || toSt === 'Draft') return false;
+      if (ADMIN_RESPONSE_STATUSES.has(toSt)) return true;
+      return actorEmail !== requesterEmailLower && toSt !== 'Dibatalkan';
+    });
+
+    let firstResponseAt = firstRespTrace?.timestamp || '';
+    let firstResponderName = firstRespTrace?.actor_name || '';
+    let firstResponderEmail = firstRespTrace?.actor_email || '';
+    let firstResponseStatus = firstRespTrace?.to_status || '';
+
+    if (!firstResponseAt && b.approved_at) {
+      firstResponseAt = b.approved_at;
+      firstResponderEmail = b.approved_by || '';
+      firstResponderName = b.approved_by || 'Admin GA';
+      firstResponseStatus = currentStatus;
+    } else if (!firstResponseAt && ADMIN_RESPONSE_STATUSES.has(currentStatus)) {
+      firstResponseAt = b.updated_at || submittedAt;
+      firstResponderEmail = b.approved_by || '';
+      firstResponderName = b.approved_by || 'Admin GA';
+      firstResponseStatus = currentStatus;
+    }
+
+    const firstResponseMs = parseTimestampMs(firstResponseAt);
+    const responseMinutes =
+      firstResponseMs !== null ? Math.max(0, Math.round((firstResponseMs - submittedMs) / 60000)) : null;
+    const responseSlaMet =
+      responseMinutes !== null ? responseMinutes <= SLA_RESPONSE_HOURS * 60 : null;
+
+    // Ready / scheduled / vendor chosen timestamp
+    const prioritySet = isExt ? READY_EXTERNAL_PRIORITY_STATUSES : READY_INTERNAL_PRIORITY_STATUSES;
+    const anyReadySet = isExt ? READY_EXTERNAL_ANY_STATUSES : READY_INTERNAL_ANY_STATUSES;
+    const readyTrace =
+      traces.find(
+        (t) => (parseTimestampMs(t.timestamp) || 0) >= submittedMs && prioritySet.has(String(t.to_status || '').trim())
+      ) ||
+      traces.find(
+        (t) => (parseTimestampMs(t.timestamp) || 0) >= submittedMs && anyReadySet.has(String(t.to_status || '').trim())
+      );
+
+    let readyAt = readyTrace?.timestamp || '';
+    if (!readyAt && anyReadySet.has(currentStatus)) {
+      readyAt = b.approved_at || b.updated_at || '';
+    }
+    const readyMs = parseTimestampMs(readyAt);
+    const processingMinutes =
+      readyMs !== null ? Math.max(0, Math.round((readyMs - submittedMs) / 60000)) : null;
+    const processSlaMet =
+      processingMinutes !== null ? processingMinutes <= SLA_PROCESS_HOURS * 60 : null;
+
+    const departureMs = parseTimestampMs(b.departure_at);
+    const readyBeforeDeparture =
+      readyMs !== null && departureMs !== null ? readyMs <= departureMs : null;
+
+    // Completion timestamp
+    let completedAt = '';
+    if (currentStatus === 'Selesai') {
+      const doneTraces = traces.filter((t) => String(t.to_status || '').trim() === 'Selesai');
+      completedAt =
+        doneTraces[doneTraces.length - 1]?.timestamp || b.updated_at || '';
+    } else if (currentStatus === 'Ditolak' || currentStatus === 'Dibatalkan') {
+      const closedTraces = traces.filter((t) => String(t.to_status || '').trim() === currentStatus);
+      completedAt =
+        closedTraces[closedTraces.length - 1]?.timestamp || b.updated_at || '';
+    }
+
+    const completedMs = parseTimestampMs(completedAt);
+    const completionMinutes =
+      currentStatus === 'Selesai' && completedMs !== null
+        ? Math.max(0, Math.round((completedMs - submittedMs) / 60000))
+        : null;
+
+    const isOpen = !['Selesai', 'Ditolak', 'Dibatalkan', 'Draft'].includes(currentStatus);
+    const openAgeMinutes = isOpen
+      ? Math.max(0, Math.round((nowMs - submittedMs) / 60000))
+      : null;
+
+    let responseSlaLabel: OrderPerformanceRow['response_sla_label'] = 'Menunggu Respon GA';
+    if (currentStatus === 'Dibatalkan' && responseMinutes === null) {
+      responseSlaLabel = 'Dibatalkan Pemohon';
+    } else if (responseMinutes !== null) {
+      responseSlaLabel = responseSlaMet ? 'Respon Tepat SLA' : 'Respon Melebihi SLA';
+    } else if (openAgeMinutes !== null && openAgeMinutes > SLA_RESPONSE_HOURS * 60) {
+      responseSlaLabel = 'Menunggu (> 24 Jam)';
+    }
+
+    orderRows.push({
+      booking_id: b.booking_id,
+      booking_number: b.booking_number,
+      booking_kind: kind,
+      activity_name: b.activity_name,
+      department_id: dept?.department_id || rawDept || 'UNASSIGNED',
+      department_code: dept?.department_code || rawDept || 'UMUM',
+      department_name: dept?.department_name || (rawDept || 'Umum / Lainnya'),
+      requester_name: b.requester_name,
+      submitted_at: submittedAt,
+      departure_at: b.departure_at,
+      first_response_at: firstResponseAt,
+      first_responder_name: firstResponderName,
+      first_responder_email: firstResponderEmail,
+      first_response_status: firstResponseStatus,
+      ready_at: readyAt,
+      completed_at: completedAt,
+      status: currentStatus,
+      response_minutes: responseMinutes,
+      processing_minutes: processingMinutes,
+      completion_minutes: completionMinutes,
+      open_age_minutes: openAgeMinutes,
+      response_sla_met: responseSlaMet,
+      process_sla_met: processSlaMet,
+      ready_before_departure: readyBeforeDeparture,
+      response_sla_label: responseSlaLabel,
+    });
+  }
+
+  orderRows.sort((a, b) => (parseTimestampMs(b.submitted_at) || 0) - (parseTimestampMs(a.submitted_at) || 0));
+
+  const summary = aggregateOrderPerformanceMetrics(orderRows);
+
+  const byKind: OrderPerformanceKindRow[] = [
+    {
+      kind: 'INTERNAL',
+      label: 'Kendaraan Sekolah (Internal)',
+      ...aggregateOrderPerformanceMetrics(orderRows.filter((r) => r.booking_kind === 'INTERNAL')),
+    },
+    {
+      kind: 'EXTERNAL',
+      label: 'Sewa Bus & Kendaraan Eksternal',
+      ...aggregateOrderPerformanceMetrics(orderRows.filter((r) => r.booking_kind === 'EXTERNAL')),
+    },
+  ];
+
+  const seenDeptIds = new Set(targetDepartments.map((d) => d.department_id));
+  const byDepartment: OrderPerformanceDeptRow[] = targetDepartments.map((dept) => {
+    const deptRows = orderRows.filter((r) => r.department_id === dept.department_id);
+    return {
+      department_id: dept.department_id,
+      department_code: dept.department_code,
+      department_name: dept.department_name,
+      ...aggregateOrderPerformanceMetrics(deptRows),
+    };
+  });
+
+  // Include unassigned/unmapped department rows if any exist
+  const extraDeptMap = new Map<string, OrderPerformanceRow[]>();
+  for (const r of orderRows) {
+    if (!seenDeptIds.has(r.department_id)) {
+      const list = extraDeptMap.get(r.department_id) || [];
+      list.push(r);
+      extraDeptMap.set(r.department_id, list);
+    }
+  }
+  for (const [deptId, rows] of extraDeptMap.entries()) {
+    byDepartment.push({
+      department_id: deptId,
+      department_code: rows[0].department_code,
+      department_name: rows[0].department_name,
+      ...aggregateOrderPerformanceMetrics(rows),
+    });
+  }
+
+  // Admin responder breakdown
+  const responderMap = new Map<
+    string,
+    { actor_email: string; actor_name: string; rows: OrderPerformanceRow[] }
+  >();
+  for (const r of orderRows) {
+    if (r.response_minutes === null) continue;
+    const key = (r.first_responder_email || r.first_responder_name || 'admin-ga').toLowerCase();
+    const existing = responderMap.get(key) || {
+      actor_email: r.first_responder_email || '-',
+      actor_name: r.first_responder_name || r.first_responder_email || 'Admin GA',
+      rows: [],
+    };
+    existing.rows.push(r);
+    responderMap.set(key, existing);
+  }
+  const byResponder: OrderPerformanceResponderRow[] = Array.from(responderMap.values())
+    .map((entry) => {
+      const handled = entry.rows.length;
+      const slaMet = entry.rows.filter((x) => x.response_sla_met === true).length;
+      const completedHandled = entry.rows.filter((x) => x.status === 'Selesai').length;
+      return {
+        actor_email: entry.actor_email,
+        actor_name: entry.actor_name,
+        handled_count: handled,
+        sla_met_count: slaMet,
+        sla_rate_pct: handled > 0 ? round1((slaMet / handled) * 100) : 0,
+        avg_response_minutes: avgOrNull(entry.rows.map((x) => x.response_minutes as number)),
+        completed_count: completedHandled,
+      };
+    })
+    .sort((a, b) => b.handled_count - a.handled_count || (a.avg_response_minutes ?? 0) - (b.avg_response_minutes ?? 0));
+
+  // Status distribution
+  const statusCounts = new Map<string, number>();
+  for (const r of orderRows) {
+    statusCounts.set(r.status, (statusCounts.get(r.status) || 0) + 1);
+  }
+  const byStatus = Array.from(statusCounts.entries())
+    .map(([status, count]) => ({ status, count }))
+    .sort((a, b) => b.count - a.count);
+
+  // Monthly trend (up to 6 most recent active months)
+  const monthMap = new Map<string, OrderPerformanceRow[]>();
+  for (const r of orderRows) {
+    const ms = parseTimestampMs(r.submitted_at);
+    if (ms === null) continue;
+    const d = new Date(ms);
+    const wibDate = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+      month: '2-digit',
+    }).format(d);
+    const list = monthMap.get(wibDate) || [];
+    list.push(r);
+    monthMap.set(wibDate, list);
+  }
+  const sortedMonths = Array.from(monthMap.keys()).sort().slice(-6);
+  const monthlyTrend: OrderPerformanceMonthlyRow[] = sortedMonths.map((ym) => {
+    const rows = monthMap.get(ym) || [];
+    const [yrStr, moStr] = ym.split('-');
+    const moIdx = Math.max(0, Math.min(11, Number(moStr) - 1));
+    const responded = rows.filter((x) => x.response_minutes !== null);
+    const slaMet = responded.filter((x) => x.response_sla_met === true).length;
+    const avgMins = avgOrNull(responded.map((x) => x.response_minutes as number));
+    return {
+      month: ym,
+      label: `${monthNamesId[moIdx]} ${yrStr}`,
+      total_submitted: rows.length,
+      responded_count: responded.length,
+      completed_count: rows.filter((x) => x.status === 'Selesai').length,
+      avg_response_hours: avgMins !== null ? round1(avgMins / 60) : 0,
+      sla_response_rate_pct: responded.length > 0 ? round1((slaMet / responded.length) * 100) : 0,
+    };
+  });
+
+  return {
+    sla_target_response_hours: SLA_RESPONSE_HOURS,
+    sla_target_process_hours: SLA_PROCESS_HOURS,
+    total_drafts: totalDrafts,
+    summary,
+    byKind,
+    byDepartment,
+    byResponder,
+    byStatus,
+    monthlyTrend,
+    orders: orderRows,
   };
 }
 
@@ -3862,6 +4298,25 @@ apiRouter.get('/reports/integrated', requireAuth, requireRole('ADMIN'), async (r
     costByCategory.set(exp.category, (costByCategory.get(exp.category) || 0) + Number(exp.amount || 0));
   }
 
+  const scopedBookingsForPerf = filterDeptId
+    ? db.BOOKINGS.filter((b) => {
+        const rawDept = String(b.department_id || '').trim();
+        const dept = db.DEPARTMENTS.find(
+          (d) =>
+            d.department_id === rawDept ||
+            d.department_code.toLowerCase() === rawDept.toLowerCase() ||
+            d.department_name.toLowerCase() === rawDept.toLowerCase()
+        );
+        return (dept?.department_id || rawDept) === filterDeptId;
+      })
+    : db.BOOKINGS;
+
+  const orderPerformanceReport = buildOrderPerformanceReport(
+    db,
+    scopedBookingsForPerf,
+    targetDepartments
+  );
+
   res.json({
     departments: db.DEPARTMENTS.map((d) => ({
       department_id: d.department_id,
@@ -3876,6 +4331,7 @@ apiRouter.get('/reports/integrated', requireAuth, requireRole('ADMIN'), async (r
     totalOperationalCost: db.EXPENSES.reduce((s, e) => s + Number(e.amount || 0), 0),
     totalExternalRentalCost: externalCostByDepartment.reduce((s, d) => s + d.total_realized_cost, 0),
     totalExternalEstimatedCost: externalCostByDepartment.reduce((s, d) => s + d.total_estimated_budget, 0),
+    orderPerformanceReport,
   });
 });
 

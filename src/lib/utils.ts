@@ -51,3 +51,19 @@ export function readFileAsBase64(file: File): Promise<string> {
     reader.readAsDataURL(file);
   });
 }
+
+export function formatDurationMinutes(minutes: number | null | undefined): string {
+  if (minutes === null || minutes === undefined || Number.isNaN(Number(minutes))) return '-';
+  const mins = Math.max(0, Math.round(Number(minutes)));
+  if (mins < 1) return '< 1 mnt';
+  if (mins < 60) return `${mins} mnt`;
+  const totalHours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  if (totalHours < 24) {
+    return remMins > 0 ? `${totalHours} jam ${remMins} mnt` : `${totalHours} jam`;
+  }
+  const days = Math.floor(totalHours / 24);
+  const remHours = totalHours % 24;
+  return remHours > 0 ? `${days} hr ${remHours} jam` : `${days} hr`;
+}
+

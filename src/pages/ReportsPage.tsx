@@ -8,6 +8,8 @@ import {
   ExternalCostRecapOrderRow,
 } from '../lib/pdfExport.ts';
 import { formatDateTimeWib, formatIdr } from '../lib/utils.ts';
+import { OrderPerformanceReport } from '../../shared/types.ts';
+import { OrderPerformanceSection } from '../components/OrderPerformanceSection.tsx';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Select } from '../components/ui/input.tsx';
@@ -47,6 +49,7 @@ interface IntegratedReportData {
   totalOperationalCost: number;
   totalExternalRentalCost: number;
   totalExternalEstimatedCost: number;
+  orderPerformanceReport?: OrderPerformanceReport;
 }
 
 export function ReportsPage() {
@@ -337,6 +340,16 @@ export function ReportsPage() {
           </table>
         </CardContent>
       </Card>
+
+      {/* Laporan Kinerja Respon & Penyelesaian Order */}
+      {data.orderPerformanceReport && (
+        <OrderPerformanceSection
+          report={data.orderPerformanceReport}
+          selectedUnitId={selectedUnitId}
+          selectedUnitLabel={selectedUnitLabel}
+          onSelectUnit={(deptId) => setSelectedUnitId(deptId)}
+        />
+      )}
 
       {/* Pemesanan per Unit / Departemen */}
       <Card>

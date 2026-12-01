@@ -1,8 +1,15 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
-import { Booking, Expense, ExternalBudgetAttachment, Inspection, Vehicle } from '../../shared/types.ts';
-import { formatDateTimeWib, formatDateWib, formatIdr } from './utils.ts';
+import {
+  Booking,
+  Expense,
+  ExternalBudgetAttachment,
+  Inspection,
+  OrderPerformanceReport,
+  Vehicle,
+} from '../../shared/types.ts';
+import { formatDateTimeWib, formatDateWib, formatDurationMinutes, formatIdr } from './utils.ts';
 
 export interface EnrichedBookingForPdf extends Booking {
   department_name?: string;
@@ -541,4 +548,195 @@ export function exportExternalCostRecapPdf(
   const safeUnit = unitLabel.replace(/[^a-zA-Z0-9_-]+/g, '_');
   doc.save(`TIME_Rekap_Biaya_Bus_Eksternal_${safeUnit}_${new Date().toISOString().slice(0, 10)}.pdf`);
 }
+
+export function exportOrderPerformanceExcel(
+  report: OrderPerformanceReport,
+  unitLabel: string
+) {
+  const wb = XLSX.utils.book_new();
+  const s = report.summary;
+
+  const summaryRows = [
+    { Indikator: 'Filter Unit / Departemen', Nilai: unitLabel },
+    { Indikator: 'Target SLA Respon Awal GA', Nilai: `<= ${report.sla_target_response_hours} jam` },
+    { Indikator: 'Target SLA Penyiapan / Penjadwalan', Nilai: `<= ${report.sla_target_process_hours} jam` },
+    { Indikator: 'Total Order Diajukan (Non-Draft)', Nilai: s.total_submitted },
+    { Indikator: 'Order Sudah Direspon GA', Nilai: s.responded_count },
+    { Indikator: 'Order Menunggu Respon GA', Nilai: s.pending_response_count },
+    { Indikator: 'Order Selesai (Selesai)', Nilai: s.completed_count },
+    { Indikator: 'Order Masih Dalam Proses', Nilai: s.in_progress_count },
+    { Indikator: 'Order Ditolak', Nilai: s.rejected_count },
+    { Indikator: 'Order Dibatalkan', Nilai: s.cancelled_count },
+    { Indikator: 'Tingkat Respon GA (%)', Nilai: `${s.response_rate_pct}%` },
+    { Indikator: 'Kepatuhan SLA Respon <= 24 Jam (%)', Nilai: `${s.sla_response_rate_pct}%` },
+    { Indikator: 'Tingkat Penyelesaian Order (%)', Nilai: `${s.completion_rate_pct}%` },
+    { Indikator: 'Kesiapan Sebelum Berangkat (%)', Nilai: `${s.on_time_departure_rate_pct}%` },
+    { Indikator: 'Rata-rata Waktu Respon Awal GA', Nilai: formatDurationMinutes(s.avg_response_minutes) },
+    { Indikator: 'Median Waktu Respon Awal GA', Nilai: formatDurationMinutes(s.median_response_minutes) },
+    { Indikator: 'Rata-rata Waktu Penyiapan / Penjadwalan', Nilai: formatDurationMinutes(s.avg_processing_minutes) },
+    { Indikator: 'Rata-rata Waktu Penyelesaian Total (Selesai)', Nilai: formatDurationMinutes(s.avg_completion_minutes) },
+  ];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summaryRows), 'Ringkasan Kinerja');
+
+  const deptRows = report.byDepartment.map((d) => ({
+    'Kode Unit': d.department_code,
+    'Unit / Departemen': d.department_name,
+    'Total Order': d.total_submitted,
+    'Sudah Direspon': d.responded_count,
+    'Menunggu Respon': d.pending_response_count,
+    'Order Selesai': d.completed_count,
+    'Dalam Proses': d.in_progress_count,
+    Ditolak: d.rejected_count,
+    Dibatalkan: d.cancelled_count,
+    'Kepatuhan SLA Respon (%)': d.sla_response_rate_pct,
+    'Tingkat Penyelesaian (%)': d.completion_rate_pct,
+    'Rata-rata Respon': formatDurationMinutes(d.avg_response_minutes),
+    'Rata-rata Penyiapan': formatDurationMinutes(d.avg_processing_minutes),
+    'Rata-rata Penyelesaian': formatDurationMinutes(d.avg_completion_minutes),
+  }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(deptRows), 'Kinerja per Unit');
+
+  const orderRows = report.orders.map((o) => ({
+    'No. Order': o.booking_number,
+    Jenis: o.booking_kind === 'INTERNAL' ? 'Internal Sekolah' : 'Bus / Eksternal',
+    'Kode Unit': o.department_code,
+    'Unit / Departemen': o.department_name,
+    Kegiatan: o.activity_name,
+    Pemohon: o.requester_name,
+    'Waktu Diajukan': formatDateTimeWib(o.submitted_at),
+    'Jadwal Berangkat': formatDateTimeWib(o.departure_at),
+    'Respon Pertama GA': o.first_response_at ? formatDateTimeWib(o.first_response_at) : 'Belum direspon',
+    'Admin Responden': o.first_responder_name || '-',
+    'Durasi Respon': formatDurationMinutes(o.response_minutes),
+    'Status SLA Respon': o.response_sla_label,
+    'Durasi Penyiapan / Jadwal': formatDurationMinutes(o.processing_minutes),
+    'Siap Sebelum Berangkat':
+      o.ready_before_departure === null ? '-' : o.ready_before_departure ? 'Ya' : 'Terlambat',
+    'Durasi Penyelesaian Total':
+      o.completion_minutes !== null
+        ? formatDurationMinutes(o.completion_minutes)
+        : o.open_age_minutes !== null
+          ? `Berjalan ${formatDurationMinutes(o.open_age_minutes)}`
+          : '-',
+    'Status Saat Ini': o.status,
+  }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(orderRows), 'Rincian Respon Order');
+
+  const safeUnit = unitLabel.replace(/[^a-zA-Z0-9_-]+/g, '_');
+  XLSX.writeFile(
+    wb,
+    `TIME_Kinerja_Respon_Order_${safeUnit}_${new Date().toISOString().slice(0, 10)}.xlsx`
+  );
+}
+
+export function exportOrderPerformancePdf(
+  report: OrderPerformanceReport,
+  unitLabel: string
+) {
+  const doc = new jsPDF('landscape');
+  doc.setFillColor(23, 85, 206);
+  doc.rect(0, 0, 297, 26, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13);
+  doc.text('LAPORAN KINERJA RESPON & PENYELESAIAN ORDER TRANSPORTASI', 14, 12);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.text(
+    `Sekolah Lazuardi (TIME) · Filter Unit: ${unitLabel} · Target SLA Respon <= ${report.sla_target_response_hours} jam · Dicetak: ${formatDateTimeWib(new Date().toISOString())}`,
+    14,
+    19
+  );
+
+  const s = report.summary;
+  doc.setTextColor(15, 23, 42);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.text('A. RINGKASAN KINERJA RESPON & PENYELESAIAN ORDER', 14, 34);
+
+  autoTable(doc, {
+    startY: 37,
+    head: [['Total Order', 'Direspon GA', 'Menunggu', 'SLA Respon <=24j', 'Rata-rata Respon', 'Rata-rata Penyiapan', 'Order Selesai', 'Rata-rata Selesai']],
+    body: [
+      [
+        `${s.total_submitted} Order`,
+        `${s.responded_count} (${s.response_rate_pct}%)`,
+        `${s.pending_response_count} Order`,
+        `${s.sla_response_met_count}/${s.responded_count} (${s.sla_response_rate_pct}%)`,
+        formatDurationMinutes(s.avg_response_minutes),
+        formatDurationMinutes(s.avg_processing_minutes),
+        `${s.completed_count} (${s.completion_rate_pct}%)`,
+        formatDurationMinutes(s.avg_completion_minutes),
+      ],
+    ],
+    headStyles: { fillColor: [23, 85, 206], fontSize: 8 },
+    styles: { fontSize: 8.5, cellPadding: 2.8, halign: 'center', fontStyle: 'bold' },
+  });
+
+  const afterSummaryY = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || 58) + 8;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.text('B. REKAPITULASI KINERJA PER UNIT / DEPARTEMEN', 14, afterSummaryY);
+
+  autoTable(doc, {
+    startY: afterSummaryY + 3,
+    head: [['Kode', 'Unit / Departemen', 'Order', 'Direspon', 'Menunggu', 'Selesai', 'SLA <=24j', 'Penyelesaian', 'Rata2 Respon', 'Rata2 Siap']],
+    body: report.byDepartment.map((d) => [
+      d.department_code,
+      d.department_name,
+      String(d.total_submitted),
+      String(d.responded_count),
+      String(d.pending_response_count),
+      String(d.completed_count),
+      `${d.sla_response_rate_pct}%`,
+      `${d.completion_rate_pct}%`,
+      formatDurationMinutes(d.avg_response_minutes),
+      formatDurationMinutes(d.avg_processing_minutes),
+    ]),
+    headStyles: { fillColor: [23, 85, 206], fontSize: 8 },
+    styles: { fontSize: 8, cellPadding: 2.2 },
+    columnStyles: {
+      2: { halign: 'right' },
+      3: { halign: 'right' },
+      4: { halign: 'right' },
+      5: { halign: 'right' },
+      6: { halign: 'right' },
+      7: { halign: 'right' },
+      8: { halign: 'right' },
+      9: { halign: 'right' },
+    },
+  });
+
+  const afterDeptY = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || 110) + 8;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.text('C. LOG KINERJA RESPON & PENYELESAIAN PER ORDER', 14, afterDeptY);
+
+  autoTable(doc, {
+    startY: afterDeptY + 3,
+    head: [['No. Order', 'Jenis', 'Unit', 'Kegiatan & Pengajuan', 'Respon Awal GA', 'Penyiapan', 'Penyelesaian', 'Status']],
+    body: report.orders.map((o) => [
+      o.booking_number,
+      o.booking_kind === 'INTERNAL' ? 'Internal' : 'Eksternal',
+      o.department_code,
+      `${o.activity_name}\nDiajukan: ${formatDateTimeWib(o.submitted_at)}`,
+      o.response_minutes !== null
+        ? `${formatDurationMinutes(o.response_minutes)} (${o.response_sla_met ? 'Tepat SLA' : '> 24j'})\n${o.first_responder_name || '-'}`
+        : o.response_sla_label,
+      formatDurationMinutes(o.processing_minutes),
+      o.completion_minutes !== null
+        ? formatDurationMinutes(o.completion_minutes)
+        : o.open_age_minutes !== null
+          ? `Berjalan ${formatDurationMinutes(o.open_age_minutes)}`
+          : '-',
+      o.status,
+    ]),
+    headStyles: { fillColor: [23, 85, 206], fontSize: 8 },
+    styles: { fontSize: 7.5, cellPadding: 2.2 },
+  });
+
+  const safeUnit = unitLabel.replace(/[^a-zA-Z0-9_-]+/g, '_');
+  doc.save(`TIME_Kinerja_Respon_Order_${safeUnit}_${new Date().toISOString().slice(0, 10)}.pdf`);
+}
+
 
